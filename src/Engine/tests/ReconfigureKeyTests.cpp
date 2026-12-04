@@ -146,8 +146,10 @@ constexpr double kRate = 48000.0;
 constexpr int kHostBlock = 4096;
 
 /** The shipped default configuration, as a key: 48 kHz, a 4096-callback host, stereo main and sidechain, the
-    default hop and the default grain length after the clamp — which at H = 128 is the dial position itself. */
-constexpr ReconfigureKey kDefault{48000.0, kHostBlock, 2, 2, 2, 128, 8192};
+    default hop and the default grain length after the clamp — which at H = 128 is the dial position itself.
+    `irLength` is 0 and `mode` is the grain engine: the shipped configuration has no live-IR kernel, and each
+    engine's length is filled only for the engine that is installed. */
+constexpr ReconfigureKey kDefault{48000.0, kHostBlock, 2, 2, 2, 128, 8192, 0, 0};
 
 constexpr int pow2AtLeast(int value) noexcept
 {
@@ -324,6 +326,18 @@ ReconfigureKey changedGrainLength(ReconfigureKey key)
     return key;
 }
 
+ReconfigureKey changedIrLength(ReconfigureKey key)
+{
+    key.irLength = 16384;
+    return key;
+}
+
+ReconfigureKey changedMode(ReconfigureKey key)
+{
+    key.mode = 1;
+    return key;
+}
+
 /** One field's leg: the default equals a byte-identical copy of itself and differs from that same key with
     exactly this one field moved to each of `values`. An `operator==` that drops a field reddens this leg and
     no other, which is the diagnosability shape `04` §5 arms 3, 4 and 5 probe. */
@@ -396,26 +410,57 @@ TEST_CASE("reconfigure: grainLength alone forces a re-prepare", "[reconfigure]")
                                 {1024, 4096, 16384, 65536});
 }
 
-TEST_CASE("reconfigure: seven fields equal means the same configuration", "[reconfigure]")
+TEST_CASE("reconfigure: irLength alone forces a re-prepare", "[reconfigure]")
 {
-    const ReconfigureKey same{48000.0, kHostBlock, 2, 2, 2, 128, 8192};
-    CHECK(kDefault == same);
-    CHECK(ReconfigureKey{48000.0, kHostBlock, 1, 8, 1, 256, 32768}
-          == ReconfigureKey{48000.0, kHostBlock, 1, 8, 1, 256, 32768});
+    /* M6 `06` C4. Every value here is one the IR dial offers, including the 0 the grain engine's key carries:
+       the pair (grainLength, irLength) is never read as a sum, and the leg below where 8192 on one axis and 0
+       on the other is the *default* is what stops a comparison collapsing them into one length field. */
+    expectOneFieldDistinguishes(kDefault, [](ReconfigureKey& key, int value) { key.irLength = value; },
+                                {4096, 8192, 16384, 32768, 65536});
+}
 
-    /* The seven legs above each move one field, so together they are a complete cover: a comparison that stops
-       reading one of them reddens this count *and* exactly one named case, which is what makes `04` §5 arms 3-6
-       diagnosable rather than a wall of red. Measured: each dropped field reddens 2 cases of 14 — its own, and
-       this one — and comparing only (hop, grainLength) reddens 6. */
+TEST_CASE("reconfigure: mode alone forces a re-prepare", "[reconfigure]")
+{
+    /* M6 `06` C4, and the field INDEX §8 entry 11 exists for: `grainLength` 8192 and `irLength` 8192 are the
+       same number, so a comparison that stops reading `mode` reads grain → live IR as already prepared. The
+       grain engine is 0, which is also the preset's default index (D-048), so the field distinguishes the two
+       engines and nothing else. */
+    expectOneFieldDistinguishes(kDefault, [](ReconfigureKey& key, int value) { key.mode = value; }, {1});
+}
+
+TEST_CASE("reconfigure: nine fields equal means the same configuration", "[reconfigure]")
+{
+    const ReconfigureKey same{48000.0, kHostBlock, 2, 2, 2, 128, 8192, 0, 0};
+    CHECK(kDefault == same);
+    CHECK(ReconfigureKey{48000.0, kHostBlock, 1, 8, 1, 256, 32768, 0, 0}
+          == ReconfigureKey{48000.0, kHostBlock, 1, 8, 1, 256, 32768, 0, 0});
+
+    /* The per-field legs above each move one field, so together they are a complete cover: a comparison that
+       stops reading one of them reddens this count *and* exactly one named case, which is what makes `04` §5
+       arms 3-6 diagnosable rather than a wall of red. Measured at the two fields `06` added — arms 1 and 2 here —
+       each dropped field reddens 2 of the 16 cases the `reconfigure` filter selects: its own, and this one.
+       Comparing only (hop, grainLength) reddens 8 — the seven other per-field legs and this one. */
     int unchanged = 0;
     for (const ReconfigureKey variant : {changedRate(kDefault), changedHostBlock(kDefault),
                                          changedChannels(kDefault), changedSidechain(kDefault),
                                          changedOutputs(kDefault), changedHop(kDefault),
-                                         changedGrainLength(kDefault)})
+                                         changedGrainLength(kDefault), changedIrLength(kDefault),
+                                         changedMode(kDefault)})
         if (variant == kDefault)
             ++unchanged;
     CHECK(unchanged == 0);
+
+    /* The two lengths are one field to nothing: grain 8192 in mode 1 and IR 8192 in mode 2 are the same nine
+       numbers except `mode`, and they are two different configurations — the trap `06` C4 runs through the
+       shell, stated here at the key. */
+    auto grainAt8192 = kDefault;
+    auto liveIrAt8192 = kDefault;
+    liveIrAt8192.grainLength = 0;
+    liveIrAt8192.irLength = 8192;
+    liveIrAt8192.mode = 1;
+    CHECK(grainAt8192 != liveIrAt8192);
 }
+
 
 TEST_CASE("reconfigure: the initial key never matches a real configuration", "[reconfigure]")
 {
@@ -434,10 +479,17 @@ TEST_CASE("reconfigure: the initial key never matches a real configuration", "[r
         {
             const auto [chA, chB] = triple;
             for (const int grainLength : {1024, 8192, 65536})
-                for (const int hostBlock : {1, 64, kHostBlock, 8192})
-                    for (const double rate : {44100.0, 48000.0, 96000.0})
-                        if (blank == ReconfigureKey{rate, hostBlock, chA, chB, chA, hop, grainLength})
-                            ++matched;
+                /* The mode and its length ride the sweep (M6 `06` C5): a grain configuration and a live-IR one
+                   both carry a 0 somewhere in the pair, so a blank key must fail on the rate, the hop or the
+                   widths rather than on the field that happens to be 0 in the configuration being compared. */
+                for (const int mode : {0, 1})
+                    for (const int irLength : {0, 16384})
+                        for (const int hostBlock : {1, 64, kHostBlock, 8192})
+                            for (const double rate : {44100.0, 48000.0, 96000.0})
+                                if (blank == ReconfigureKey{rate,    hostBlock, chA, chB,  chA,
+                                                            hop,     grainLength, irLength,
+                                                            mode})
+                                    ++matched;
         }
     CHECK(matched == 0);
 }

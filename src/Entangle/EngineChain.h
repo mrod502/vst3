@@ -4,6 +4,7 @@
 #include <GrainEngine.hpp>
 #include <HopScheduler.hpp>
 #include <LevelNormalizer.hpp>
+#include <LiveIrEngine.hpp>
 #include <MixEngine.hpp>
 #include <SoftClipper.hpp>
 
@@ -11,16 +12,33 @@
 
 namespace entangle
 {
+/** Which engine the builder installs (D-048).
+
+    A second axis, deliberately not folded into `ChainVariant`: the four variants name what stands between the
+    engine and a measurement, so a leg that says `RawWet` must not also be silently saying which engine ran.
+    The engine is chosen here and nowhere below the shell — nothing in `MixEngine`, the safety stages,
+    `ChannelMap`, `LayoutGate` or `HopScheduler` reads a mode.
+
+    `Grain` is 0 because the mode parameter is *appended* to the preset's parameter list: a state written before
+    mode existed has nothing to read, so index 0 must be the engine every saved preset already means. */
+enum class EngineMode
+{
+    Grain,  ///< mode 1: the cross-convolution of the A and B grains — what has shipped
+    LiveIr  ///< mode 2: A convolved with the rolling sidechain snapshot (D-045)
+};
+
 /** Everything the shipped chain needs to be sized, decided off the audio thread. */
 struct ChainConfig
 {
     double sampleRate = 0.0;
     int hop = 0;
     int grainLength = 0;
+    int irLength = 0;                ///< L_ir when `mode` is LiveIr; 0 for the grain engine, which has none
     int channels = 0;          ///< chA, the main input width.
     int sidechainChannels = 0; ///< 0 means the sidechain bus is absent (D-002)
     int outputChannels = 0;    ///< the main output width; equal to chA for every layout the gate takes
     int maxHostBlock = 0;
+    EngineMode mode = EngineMode::Grain; ///< which engine `makeChain` installs
 };
 
 /** Which of the chains the builder can compose.
@@ -47,17 +65,23 @@ enum class ChainVariant
     NoNormalizer
 };
 
-/** The composition that ships: the M3 mix law over the mode 1 grain engine, with the DC blocker and
-    the level normalizer on the convolved stream and the soft clipper on the output (decision C's
-    order, D-016 for the stage between them).
+/** The composition that ships: the M3 mix law over whichever engine `mode` names, with the DC blocker and the
+    level normalizer on the convolved stream and the soft clipper on the output (decision C's order, D-016 for
+    the stage between them). The mode chooses the engine and nothing else — the law, the safety stages, their
+    order and the latency declaration are the same chain either way, which is what lets `D-047` say a switch
+    moves no host compensation.
 
     One builder, two callers — EntangleAudioProcessor and OfflineRender's §5.1 reference render.
     Where the chain is assembled in two places, the harness silently stops comparing what ships and
     the shell-identity and wet-path legs become self-fulfilling. */
 inline std::unique_ptr<engine::MixEngine> makeChain(
-    const grain::TransformFactory& factory, ChainVariant variant)
+    const grain::TransformFactory& factory, EngineMode mode, ChainVariant variant)
 {
-    auto wet = std::make_unique<grain::GrainConvolutionEngine>(factory);
+    std::unique_ptr<engine::Engine> wet;
+    if (mode == EngineMode::LiveIr)
+        wet = std::make_unique<liveir::LiveIrEngine>(factory);
+    else
+        wet = std::make_unique<grain::GrainConvolutionEngine>(factory);
     if (variant == ChainVariant::RawWet)
         return std::make_unique<engine::MixEngine>(std::move(wet));
     if (variant == ChainVariant::ClipperOnly)
@@ -75,13 +99,15 @@ inline std::unique_ptr<engine::MixEngine> makeChain(
 inline std::unique_ptr<engine::MixEngine> makeShippedChain(
     const grain::TransformFactory& factory)
 {
-    return makeChain(factory, ChainVariant::Shipped);
+    return makeChain(factory, EngineMode::Grain, ChainVariant::Shipped);
 }
 
 /** The ring configuration for one prepare, R included.
 
     R is the M1 placeholder policy of D-004 — one hop — and this is the only place it is written, so
-    the shell and the harness can never be measuring two different latency models.
+    the shell and the harness can never be measuring two different latency models. It is the hop for
+    whichever engine the mode installs: mode 2's own `W` is `P = H` (`D-047`), so a mode switch
+    re-declares the same figure and moves no host compensation and no dry-path delay.
 
     This is where the M4 map is turned into ring sizes (D-017 as amended by D-018): the map it resolves
     is what the scheduler turns into pointers, and the engine is sized by the processed count rather than
@@ -101,6 +127,7 @@ inline engine::SchedulerConfig makeSchedulerConfig(const ChainConfig& chain)
     engineConfig.maxChannels = resolved.map.channels;
     engineConfig.latencySamples = chain.hop;
     engineConfig.grainLength = chain.grainLength;
+    engineConfig.irLength = chain.irLength;
 
     engine::SchedulerConfig schedulerConfig;
     schedulerConfig.engine = engineConfig;

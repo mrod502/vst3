@@ -80,6 +80,29 @@ bool setBool(juce::AudioProcessor &processor, const juce::String &parameterId, b
 /** The parameter's denormalised value straight out of the APVTS, for a leg that has to compare what
     a state load produced rather than what a render sounded like. */
 float parameterValue(juce::AudioProcessor &processor, const juce::String &parameterId);
+/** A choice parameter's index, read off the parameter object rather than the normalised float it stores —
+    the figure a preset round-trip leg compares when the claim is which item a saved file selected.
+    @return the index, or -1 where the layout has no choice under that id. */
+int choiceIndex(juce::AudioProcessor &processor, const juce::String &parameterId);
+/** The parameter declaration order, which is the index space a VST3 host addresses presets in — the file
+    format INDEX §3 rule 5 names. One table for both legs that pin it: §5.22 C6 in the monolith and the
+    `mode: ` preset leg. A second copy is the F-020 failure mode the harness exists to prevent. */
+const std::vector<juce::String> &shippedParameterOrder();
+/** Reads a `key=value` field out of a layout report line (D-023's record). A bracketed value can contain
+    spaces — JUCE's own channel descriptions do, "5.1 Surround" and "Discrete #8" among them — so the scan
+    ends at the closing bracket rather than at the next whitespace. Keys are matched at a token boundary, or
+    `side=` would find the `side` of `sideActive=`. */
+juce::String reportField(const juce::String &report, const juce::String &key);
+/** The two counters read back out of a live report — the only way to see D-022 B's decision from outside the
+    class, and the counters exist (D-023 D) because bit-exact renders say nothing to a human in a session.
+    Every leg that drives a dial and needs to know whether a re-prepare landed reads them here rather than
+    sleeping (INDEX §3 rule 6). */
+struct ReportCounters
+{
+    int prepares = 0;
+    int skipped = 0;
+};
+ReportCounters countersOf(const juce::String &report);
 bool applyLayout(juce::AudioProcessor &processor, const BusSetup &bus);
 bool configure(juce::AudioProcessor &processor, const BusSetup &bus, const Shape &shape);
 
@@ -132,10 +155,17 @@ Stream render(juce::AudioProcessor &processor, const Stream &in, const Stream *s
 Stream renderAt(juce::AudioProcessor &processor, const Stream &a, const Stream *b, float dial,
                 float gainDb, bool bypassed, const std::vector<int> &blocks);
 
+/** Renders the chain the builder composes, with no shell in it.
+
+    `variant` names the safety stages and `mode` the engine — two axes, so a leg that says `RawWet` still has
+    to say which engine ran, and a leg that says `LiveIr` still has to say what stood in front of it.
+    `irLength` is the mode 2 kernel length: it is refused at `prepare` as 0, because a reference stream whose
+    length nobody chose is an expectation that agrees with whatever the harness felt like. */
 Stream renderReference(const Shape &shape, const Stream &a, const Stream &b, int channels,
                        int sidechainChannels, const std::vector<int> &blocks,
                        const MixSetting &mix = {},
-                       entangle::ChainVariant variant = entangle::ChainVariant::Shipped);
+                       entangle::ChainVariant variant = entangle::ChainVariant::Shipped,
+                       entangle::EngineMode mode = entangle::EngineMode::Grain, int irLength = 0);
 
 Stream renderPureWet(const Shape &shape, const Stream &a, const Stream &b, int channels,
                      int sidechainChannels, const std::vector<int> &blocks);

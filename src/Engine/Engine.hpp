@@ -11,6 +11,7 @@ struct EngineConfig
                             /// never a bus width — a narrow side is resolved before the seam.
     int latencySamples = 0; ///< Declared delay R; see D-004.
     int grainLength = 0;    ///< L, the analysis window length. 0 where the engine has none.
+    int irLength = 0;       ///< L_ir, mode 2's kernel length. 0 where the engine has none.
 };
 
 /** Processing step driven by the scheduler at a fixed hop.

@@ -97,11 +97,13 @@ Read the package doc before working in that directory.
 | Path | Owns |
 |---|---|
 | `src/Container/AGENTS.md` | `container::CircularBuffer`, `container::TraceRing` — fixed-capacity rings, the power-of-two cost, the drop-oldest publication |
+| `src/Convolve/AGENTS.md` | mode 2's convolution core: `UniformPartitionedConvolver`, `KernelSpectra`, the `P = H` / `F = 2P` / `W = P` latency model, the two kernel slots |
 | `src/Dsp/AGENTS.md` | `DcBlocker`, `SoftClipper`, `LevelDetector`, `LevelNormalizer` — JUCE-light primitives |
 | `src/Engine/AGENTS.md` | the `Engine` seam, `MixEngine`, `ChannelMap`, `LayoutGate`, `ReconfigureKey`, `HopScheduler`, `TraceSink` |
 | `src/Fft/AGENTS.md` | `fft::IFft`, the `Dft` oracle, `multiplyHalfSpectrum` |
 | `src/FftJuce/AGENTS.md` | `fft::JuceFft` — the only JUCE-aware transform |
 | `src/Grain/AGENTS.md` | mode 1's wet path: history, OLA, window, `GrainConvolutionEngine` |
+| `src/LiveIr/AGENTS.md` | mode 2: `SnapshotHistory`, `IrConditioner` (window → unit-L2 → partition → forward), the `L_ir` set, `LiveIrEngine` — the second `engine::Engine`, `W = P` with `R` the configured figure |
 | `src/Ui/AGENTS.md` | colour tokens, type ramp, grid and kit geometry — the interface's light half |
 | `src/UiJuce/AGENTS.md` | `ui::Theme`, `FontFactory`, the five kit controls, the two display panels |
 | `src/Entangle/AGENTS.md` | the plugin shell: processor, editor, `EngineChain` |
@@ -208,8 +210,8 @@ against them, never through them.
 | Scheduling | hop stepping, and the place a `ChannelMap` becomes pointers. Rings and input scratch by *source* count, pointers and output by *processed* count. |
 | Theme and kit | `src/Ui` is what the interface *is* (pure data and arithmetic); `src/UiJuce` renders it. A widget never names a size, colour, millimetre or computed geometry. |
 
-* **DSP is JUCE-light:** nothing in `src/Dsp`, `src/Container`, `src/Engine`, `src/Fft`, `src/Grain` or
-  `src/Ui` includes a JUCE header. A JUCE-backed implementation of a light contract gets its own
+* **DSP is JUCE-light:** nothing in `src/Dsp`, `src/Container`, `src/Convolve`, `src/Engine`, `src/Fft`,
+  `src/Grain`, `src/LiveIr` or `src/Ui` includes a JUCE header. A JUCE-backed implementation of a light contract gets its own
   library (`FftJuce`, `UiJuce`) or is injected through a factory (`grain::TransformFactory`).
 * **Depend on the interface.** Buffers, sizes and rates arrive as arguments. No singletons, no ambient
   configuration, no hidden globals.

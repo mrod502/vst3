@@ -25,6 +25,7 @@ target_sources(${PROJECT_NAME}
 PRIVATE
     EntangleEditor.cpp
     EntangleProcessor.cpp
+    EntangleProcessorReport.cpp
     SheetLayout.cpp)
 
 target_compile_definitions(${PROJECT_NAME}
@@ -49,6 +50,11 @@ target_link_libraries(${PROJECT_NAME}
         # PUBLIC because the editor's header names the kit types, so anything that includes
         # EntangleEditor.h — OfflineRender §5.22 — needs the same include paths to read it. Ui
         # arrives transitively, the way Fft does above.
+        #
+        # LiveIr for the same reason and no more: EngineChain.h is the one builder and it names both engines,
+        # so every consumer that includes it — the harness's reference render, ModeTests — compiles that
+        # header and links the engine a mode-2 chain installs.
+        LiveIr
         UiJuce
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags

@@ -107,6 +107,52 @@ float parameterValue(juce::AudioProcessor &processor, const juce::String &parame
     return raw != nullptr ? raw->load() : std::numeric_limits<float>::quiet_NaN();
 }
 
+int choiceIndex(juce::AudioProcessor &processor, const juce::String &parameterId)
+{
+    auto *choice = dynamic_cast<juce::AudioParameterChoice *>(
+        shellOf(processor).apvts.getParameter(parameterId));
+    return choice != nullptr ? choice->getIndex() : -1;
+}
+
+/* The declaration order of makeLayout(), spelled from the ids so a rename moves it and a reorder does not.
+   The first two choices are what a saved preset indexes by, so this list is the file format; mode and
+   IR length arrive at the end, which is the only place an appended parameter can arrive (INDEX §3 rule 5). */
+const std::vector<juce::String> &shippedParameterOrder()
+{
+    static const std::vector<juce::String> order {
+        EntangleAudioProcessor::blendParameterId,
+        EntangleAudioProcessor::hopParameterId,
+        EntangleAudioProcessor::grainLengthParameterId,
+        EntangleAudioProcessor::outputGainParameterId,
+        EntangleAudioProcessor::bypassParameterId,
+        EntangleAudioProcessor::normalisationAmountParameterId,
+        EntangleAudioProcessor::silenceFloorParameterId,
+        EntangleAudioProcessor::modeParameterId,
+        EntangleAudioProcessor::irLengthParameterId};
+    return order;
+}
+
+juce::String reportField(const juce::String &report, const juce::String &key)
+{
+    const auto padded = " " + report + " ";
+    const auto at = padded.indexOf(" " + key + "=");
+    if (at < 0)
+        return {};
+
+    const auto value = padded.substring(at + key.length() + 2);
+    if (!value.startsWith("["))
+        return value.upToFirstOccurrenceOf(" ", false, false);
+
+    const auto close = value.indexOf("]");
+    return close < 0 ? value : value.substring(0, close + 1);
+}
+
+ReportCounters countersOf(const juce::String &report)
+{
+    return {reportField(report, "prepares").getIntValue(),
+            reportField(report, "skipped").getIntValue()};
+}
+
 bool applyLayout(juce::AudioProcessor &processor, const BusSetup &bus)
 {
     auto layout = processor.getBusesLayout();
@@ -154,15 +200,21 @@ Stream render(juce::AudioProcessor &processor, const Stream &in, const Stream *s
 Stream renderReference(const Shape &shape, const Stream &a, const Stream &b, int channels,
                        int sidechainChannels, const std::vector<int> &blocks,
                        const MixSetting &mix,
-                       entangle::ChainVariant variant)
+                       entangle::ChainVariant variant, entangle::EngineMode mode, int irLength)
 {
     static const JuceTransformFactory factory; ///< outlives every engine built below it
-    auto wet = entangle::makeChain(factory, variant);
+    auto wet = entangle::makeChain(factory, mode, variant);
 
     entangle::ChainConfig chain;
     chain.sampleRate = kSampleRate;
     chain.hop = shape.hop;
-    chain.grainLength = EntangleAudioProcessor::clampGrainLength(shape.chosen, shape.hop);
+    /* The shell's own rule, mirrored so the reference is sized the way the product sizes: each engine's
+       length is 0 where that engine is not the installed one. */
+    chain.mode = mode;
+    chain.grainLength = mode == entangle::EngineMode::Grain
+                            ? EntangleAudioProcessor::clampGrainLength(shape.chosen, shape.hop)
+                            : 0;
+    chain.irLength = mode == entangle::EngineMode::LiveIr ? irLength : 0;
     chain.channels = channels;
     chain.sidechainChannels = sidechainChannels;
     chain.outputChannels = channels;

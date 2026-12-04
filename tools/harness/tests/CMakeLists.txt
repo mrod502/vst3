@@ -43,3 +43,25 @@ target_include_directories(CrossProductTests PRIVATE ${entangle_catch2_SOURCE_DI
 target_link_libraries(CrossProductTests PRIVATE EntangleHarnessShell)
 
 catch_discover_tests(CrossProductTests)
+
+# ModeTests is M6 item 06's half: the engine axis as a host meets it — the mode dial and the IR-length dial, the
+# re-prepare they drive through the AsyncUpdater, the latency the switch must not move, the dry endpoint under the
+# live-IR engine, the preset that has to keep every pre-mode file on the engine it was written for, and the
+# dropout figure D-048 owes in place of the click criterion it struck.
+#
+# A new binary rather than cases in ShellTests because `07` edits ShellTests and CrossProductTests: the mode legs
+# live where `07` will not touch them (`06` §3-6). Same Catch2 wiring as the two above for the same reasons — the
+# binary owns its startup, so it compiles the amalgamated source with CATCH_AMALGAMATED_CUSTOM_MAIN instead of
+# linking EntangleCatch2's unconditional main. One Catch2 per program.
+#
+# No entangle_enable_alloc_watch: item 06 makes no allocation claim. The hop-path verdict is item 07's, and the
+# mode switch is a re-prepare — allocation on the message thread is the point of it.
+add_executable(ModeTests
+    ModeTests.cpp
+    ${entangle_catch2_SOURCE_DIR}/extras/catch_amalgamated.cpp)
+
+target_compile_definitions(ModeTests PRIVATE CATCH_AMALGAMATED_CUSTOM_MAIN=1)
+target_include_directories(ModeTests PRIVATE ${entangle_catch2_SOURCE_DIR}/extras)
+target_link_libraries(ModeTests PRIVATE EntangleHarnessShell)
+
+catch_discover_tests(ModeTests)

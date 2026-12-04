@@ -19,8 +19,8 @@ own backend, because the JUCE implementation is a separate library.
 |---|---|
 | `GrainHistory` | last `L` samples of one signal on one channel; `extractWindowed` writes `dst[0,L) = w[i]·x[t−L+i]` and zeroes `dst[L,F)`. Absolute indices below zero read as silence, so the first grain needs no special case |
 | `OlaAccumulator` | emit `H` at head → zero them → advance head by `H` → add `scale·y[0,2L−1)`. **That order is the latency model** |
-| `GrainWindow` | periodic Hann `0.5·(1 − cos(2πi/L))`, built in `double`, cast once. `colaSumAtPhase` / `idealColaSum` = `L/(2H)` |
-| `RingSpan` | shared power-of-two wrap arithmetic, so no caller open-codes a mask |
+| `GrainWindow` | periodic Hann `0.5·(1 − cos(2πi/L))`, built in `double`, cast once. `colaSumAtPhase` / `idealColaSum` = `L/(2H)` — the taper `src/LiveIr` conditions an IR snapshot with |
+| `RingSpan` | shared power-of-two wrap arithmetic, so no caller open-codes a mask — reused by `src/Convolve` and `src/LiveIr`, each of which links this library for it and changes nothing here |
 
 ## Time and gain
 

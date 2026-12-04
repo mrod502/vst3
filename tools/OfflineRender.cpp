@@ -190,6 +190,9 @@ using harness::setBool;
 using harness::parameterValue;
 using harness::applyLayout;
 using harness::configure;
+using harness::reportField;
+using harness::ReportCounters;
+using harness::countersOf;
 using harness::MixSetting;
 using harness::renderSwept;
 using harness::render;
@@ -2825,6 +2828,10 @@ bool checkConsolidatedLayoutFromTheHost()
     the whole-plugin footprint prints from `tools/PrepareFootprint`. These legs drive `configureRings` the way a
     host does — `setBusesLayout`, `processorLayoutsChanged`, `prepareToPlay` — because what D-022 B changes is
     that an *unchanged* arrival stops disturbing a running transport, and only a transport can show that.
+    M6 `06`'s mode and IR-length dials are that route's third and fourth users — `parameterChanged` →
+    `triggerAsyncUpdate` → `reconfigureSafely`, the same three arrows — and add no leg here: what a re-prepare
+    does to a running transport is what these legs already measure, and the mode-specific claims are the
+    `mode: ` cases in `tools/harness/tests/ModeTests.cpp`, which ride the `AsyncUpdater` they are about.
 
     The comparisons are bit-exact on purpose. A skipped re-prepare leaves the transport exactly where it was; a
     re-prepare that should have been skipped clears the rings, re-applies the latency pre-fill and drops the
@@ -4204,24 +4211,8 @@ bool checkChannelMatrix()
    What this section cannot test at all is stated in `08` §5 arm 8: the editor label is unreachable without a
    display, so P0/H0 is its only judge. */
 
-/** Reads a `key=value` field out of a report line. A bracketed value can contain spaces — JUCE's own channel
-    descriptions do, "5.1 Surround" and "Discrete #8" among them — so the scan ends at the closing bracket
-    rather than at the next whitespace. Keys are matched at a token boundary, or `side=` would find the
-    `side` of `sideActive=`. */
-juce::String reportField(const juce::String &report, const juce::String &key)
-{
-    const auto padded = " " + report + " ";
-    const auto at = padded.indexOf(" " + key + "=");
-    if (at < 0)
-        return {};
-
-    const auto value = padded.substring(at + key.length() + 2);
-    if (!value.startsWith("["))
-        return value.upToFirstOccurrenceOf(" ", false, false);
-
-    const auto close = value.indexOf("]");
-    return close < 0 ? value : value.substring(0, close + 1);
-}
+/** Reads a `key=value` field out of a report line — `harness::reportField`, shared with the `mode:` legs that
+    read the same record; the lift is M6 `06`'s, and this section is its long-standing first user. */
 
 /** The configuration fields of a report, in the order they are written. The counters are deliberately not in
     it: a refusal poked with `processorLayoutsChanged` is a skipped arrival, and a counter that grew is the
@@ -4231,8 +4222,8 @@ const char *const kReportConfigurationKeys[] = {"inBuses",   "outBuses",   "main
                                                 "mainInEn",  "side",       "sideName", "sideEn",
                                                 "mainOut",   "mainOutName", "mainOutEn", "gate",
                                                 "processed", "outCh",      "rate",     "hop",
-                                                "Lreq",      "Lrun",       "R",        "block",
-                                                "sideActive", "blendEff"};
+                                                "mode",      "Lreq",       "Lrun",     "Lir",
+                                                "R",         "block",      "sideActive", "blendEff"};
 
 /** Every configuration field in one string: what a refused layout must not move. */
 juce::String reportConfiguration(const juce::String &report)
@@ -4260,18 +4251,8 @@ juce::String reportDifference(const juce::String &before, const juce::String &af
     return changed;
 }
 
-/** The two counters read back out of a live report — the only way to see D-022 B's decision from outside the
-    class, and the counters exist (D-023 D) because bit-exact renders say nothing to a human in a session. */
-struct ReportCounters
-{
-    int prepares = 0;
-    int skipped = 0;
-};
-
-ReportCounters countersOf(const juce::String &report)
-{
-    return {reportField(report, "prepares").getIntValue(), reportField(report, "skipped").getIntValue()};
-}
+/* The two counters come from `harness::countersOf` — the same reader the `mode:` legs use, so the pair a
+   re-prepare leg reads here and the one it reads there are the same arithmetic. */
 
 /** Counts the report lines the plugin writes while installed as JUCE's logger (C4, C5). */
 struct ReportLogCapture : juce::Logger
@@ -4357,6 +4338,13 @@ bool reportFieldsMatchTheShell(MatrixReport &report)
         want("outCh", juce::String(processor->getTotalNumOutputChannels()));
         want("rate", juce::String(processor->getSampleRate()));
         want("hop", juce::String(kDefault.hop));
+        /* Two authorities the mode axis adds, both pinned as literals rather than read back: nothing in this
+           section touches the mode dial, so the engine on the record has to be the one that ships and the IR
+           length has to be 0 — the convention that each engine's length is only filled for the engine that is
+           installed. A default that drifted to mode 2 would redden this line and §5.22's C6 order leg, which
+           is what lets `mode:` C7 say "nothing moved for what ships today" with evidence. */
+        want("mode", "grain");
+        want("Lir", "0");
         want("Lreq", juce::String(kDefault.chosen));
         want("Lrun", juce::String(EntangleAudioProcessor::clampGrainLength(kDefault.chosen, kDefault.hop)));
         want("R", juce::String(processor->getLatencySamples()));
@@ -6175,16 +6163,14 @@ bool recalledStateReachesEveryWidget(MatrixReport &report)
 
     /* The other half of criterion 6, and the half a round trip inside one build cannot see. A host addresses
        VST3 parameters by **index**, so the declaration order in `buildLayout` is part of the file format — the
-       processor's own comment at EntangleProcessor.cpp:80 says so ("appended, never inserted") and nothing else
-       in the repository checks it. A preset written by an earlier build resolves against this order, so the
-       order is pinned here as a literal table: a reorder that "just matches the layout" is build-green, round-
-       trips its own state green, and silently points every saved preset at the wrong control. `03` §5 arm 9 is
-       that mutation, and this is the leg it reddens. */
-    static const std::array<juce::String, 7> kParameterOrder{
-        EntangleAudioProcessor::blendParameterId,      EntangleAudioProcessor::hopParameterId,
-        EntangleAudioProcessor::grainLengthParameterId, EntangleAudioProcessor::outputGainParameterId,
-        EntangleAudioProcessor::bypassParameterId,     EntangleAudioProcessor::normalisationAmountParameterId,
-        EntangleAudioProcessor::silenceFloorParameterId};
+       processor's own comment in makeLayout says so ("appended, never inserted") and nothing else in the
+       repository checks it. A preset written by an earlier build resolves against this order, so the order is
+       pinned as a literal table: a reorder that "just matches the layout" is build-green, round-trips its own
+       state green, and silently points every saved preset at the wrong control. `03` §5 arm 9 is that mutation,
+       and this is the leg it reddens. M6 `06` appended mode and IR length to the end, which is the only place
+       an appended parameter may arrive, and the table moved into the harness because the `mode:` preset leg
+       weighs the same list — two copies of a file format is the bug the lift exists to prevent. */
+    const auto &kParameterOrder = harness::shippedParameterOrder();
 
     const auto &declared = rig.entangle().getParameters();
     juce::String seen;
@@ -6727,7 +6713,8 @@ struct TraceChainRig
 
     TraceChainRig(const harness::Shape &shape, int channels)
     {
-        chain = entangle::makeChain(factory, entangle::ChainVariant::NoNormalizer);
+        chain = entangle::makeChain(factory, entangle::EngineMode::Grain,
+                                    entangle::ChainVariant::NoNormalizer);
         auto owned = std::make_unique<dsp::LevelNormalizer>();
         stage = owned.get();
         chain->installLevelNormalizer(std::move(owned));

@@ -12,6 +12,7 @@
 
 #include <Engine.hpp>
 #include <HopScheduler.hpp>
+#include <IrLengths.hpp>
 #include <LayoutGate.hpp>
 #include <MixEngine.hpp>
 #include <ReconfigureKey.hpp>
@@ -23,9 +24,14 @@
 
 using namespace std;
 //==============================================================================
+/* The AsyncUpdater base is public so the re-prepare it defers can be *flushed* rather than waited for:
+   AsyncUpdater::handleUpdateNowIfNeeded() runs the pending handleAsyncUpdate on the spot, which is the only
+   deterministic way to drive the parameterChanged → triggerAsyncUpdate → reconfigureSafely route in a console
+   program — JUCE_MODAL_LOOPS_PERMITTED is 0 here, so MessageManager::runDispatchLoopUntil is not even declared.
+   Nothing outside a test is expected to call it; the production path stays triggerAsyncUpdate. */
 class EntangleAudioProcessor final : public juce::AudioProcessor,
                                      private juce::AudioProcessorValueTreeState::Listener,
-                                     private juce::AsyncUpdater
+                                     public juce::AsyncUpdater
 {
 public:
     //==============================================================================
@@ -36,6 +42,8 @@ public:
     static const inline juce::String bypassParameterId { "bypass" };
     static const inline juce::String normalisationAmountParameterId { "normalisationAmount" };
     static const inline juce::String silenceFloorParameterId { "silenceFloor" };
+    static const inline juce::String modeParameterId { "mode" };
+    static const inline juce::String irLengthParameterId { "irLength" };
 
     /** The blend dial's quantum, dyadic so every position of [0, 1] denotes exactly — endpoints included,
         which is what lets `effectiveBlend` hand the law exactly -1 and 0 and reach its endpoint snaps
@@ -91,6 +99,32 @@ public:
         shift every saved preset. */
     static constexpr std::array<int, 7> grainLengthValues { 1024, 2048, 4096, 8192, 16384, 32768, 65536 };
     static constexpr int defaultGrainLengthIndex = 3;
+
+    /** The engine the mode dial addresses, and the words it and the layout report use for it.
+
+        Index 0 is the engine that has always shipped, and that is not a coincidence: the mode parameter is
+        appended to the list a host indexes by position, so a preset written before mode existed has nothing to
+        read and must land on what it already means — otherwise every saved preset flips engine on load (D-048's
+        preset trap, asserted by §5.22 C6 and the `mode:` preset leg). */
+    static constexpr std::array<const char *, 2> engineModeNames { "Grain", "Live IR" };
+    static constexpr int defaultModeIndex = 0;
+
+    /** The IR lengths the mode 2 dial offers — `liveir::irLengthValues`, read from where `03` defines them.
+
+        No clamp rule reaches this dial the way one reaches `grainLength`: every member of the set divides
+        every hop in `hopValues`, so `partitionableAt` holds for each pair the UI can express, and the cost of
+        the top of the set is memory arithmetic the milestone recorded rather than a bound this shell enforces
+        (M6 INDEX §9.1). */
+    static constexpr std::array<int, 6> irLengthValues { liveir::irLengthValues };
+    static constexpr int defaultIrLengthIndex = liveir::defaultIrLengthIndex;
+
+    /** The mode behind a choice index. Anything that is not the Live IR index is the shipped engine, so a
+        host that writes an out-of-range index gets mode 1 rather than an uninitialised engine. */
+    static constexpr entangle::EngineMode engineModeForIndex (int index) noexcept
+    {
+        return index == static_cast<int> (entangle::EngineMode::LiveIr) ? entangle::EngineMode::LiveIr
+                                                                        : entangle::EngineMode::Grain;
+    }
 
     /** The footprint the cap implies, measured by `tools/PrepareFootprint` (Linux aarch64, gcc 13.3,
         Release, `fft::JuceFft`) rather than derived beside it. The engine's own buffers are 12.5F + 6 floats at
@@ -200,6 +234,16 @@ public:
     /** The choice parameter as the host set it, before the clamp moved it. */
     int requestedGrainLengthSamples() const;
 
+    /** The mode the dial asks for, index-clamped — the same "what the host set" reading as
+        `requestedGrainLengthSamples()`. What is *running* is the report's mode word, which only a real prepare
+        rewrites: a mode move while the host is stopped asks for a re-prepare and `reconfigureSafely` declines
+        it, so the two can differ and only one of them is the chain that sounds. */
+    entangle::EngineMode requestedEngineMode() const noexcept;
+
+    /** The IR length the mode 2 dial asks for — the length the live-IR engine is sized on, with no clamp
+        between the dial and the engine. */
+    int requestedIrLengthSamples() const;
+
     /** The dial's domain and default (D-038): q = 0 is dry A, q = 1 is the convolution. One constant,
         so the layout and the missing-parameter fallback below can never disagree about the default. */
     static constexpr float blendDefaultQ = 1.0f;
@@ -219,11 +263,12 @@ public:
         The host's own labels are not evidence of what it routed — F-015 measured this plugin's gate answer
         and JUCE's substitution behaviour disagreeing — so the record has to come from what the plugin was
         *told*: bus inventory, live counts and `AudioChannelSet::getDescription()` for each of the three
-        buses, the gate's verdict and the map's rule, the processed count, the declared latency, the hop,
-        the requested and running grain length, the host block against `maxHostBlockFor`, and the two
-        counters below. Assembled at the end of a prepare that actually rebuilt something, so it describes
-        what is running rather than an arrival the D-022 B guard declined; nothing in it reaches the audio
-        path.
+        buses, the gate's verdict and the map's rule, the processed count, the declared latency, the hop, the
+        engine the builder installed with the length each one is sized on (`Lreq` is the grain dial, `Lrun` the
+        running L and 0 when the live-IR engine is installed instead, `Lir` the mode 2 kernel length and 0 the
+        other way), the host block against `maxHostBlockFor`, and the two counters below. Assembled at the end
+        of a prepare that actually rebuilt something, so it describes what is running rather than an arrival the
+        D-022 B guard declined; nothing in it reaches the audio path.
 
         Returned by value under a lock: `prepareToPlay` may run on any thread — which is §5.21 C5's own
         premise — while the editor reads it at idle on the message thread. */
@@ -267,6 +312,8 @@ private:
 
     int currentHopIndex() const;
     int currentGrainLengthIndex() const;
+    int currentModeIndex() const;
+    int currentIrLengthIndex() const;
 
     /** A parameter's denormalised value, or the fallback where the layout has no such id. */
     float rawParameter (const juce::String& parameterId, float fallback) const noexcept;
@@ -305,8 +352,18 @@ private:
     /** Declared above engine because GrainConvolutionEngine only borrows it and members are
         destroyed in reverse declaration order: this has to outlive the borrower. */
     JuceTransformFactory transformFactory;
+    /** Which engine `engine` holds, so the chain rebuild in `configureRings` is earned rather than done on
+        every prepare. Message-thread only, like `preparedKey`. Declared above `engine` because the
+        constructor builds through it, which is what keeps the two from ever disagreeing. */
+    entangle::EngineMode installedMode = entangle::EngineMode::Grain;
+    /** The installed chain and the scheduler that drives it, both owned by pointer because a mode change
+        rebuilds them: `HopScheduler` borrows the `MixEngine`, so replacing the chain means replacing the
+        borrower too. The swap happens in `configureRings`, which `reconfigureSafely` runs inside
+        `suspendProcessing(true)` — the audio thread never sees a chain being replaced under it. A rebuild
+        costs the safety stages' state as well as the engine's, so it happens on a mode change and on nothing
+        else: a hop or grain-length move re-prepares the chain that is already installed (D-048). */
     std::unique_ptr<engine::MixEngine> engine;
-    engine::HopScheduler scheduler;
+    std::unique_ptr<engine::HopScheduler> scheduler;
     engine::EngineConfig engineConfig;
 
     int activeChannels = 0;

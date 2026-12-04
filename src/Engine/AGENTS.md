@@ -25,8 +25,9 @@ virtual void processHop(const float* const* a, const float* const* b,
                         float* const* out, int numChannels) = 0;
 ```
 
-`EngineConfig{sampleRate, hop, maxChannels, latencySamples, grainLength}` is the whole world view an
-Engine gets. `processHop` is allocation-free, deterministic, unaware of `hostBlock`, and adds no
+`EngineConfig{sampleRate, hop, maxChannels, latencySamples, grainLength, irLength}` is the whole world
+view an Engine gets — each engine reads the length field that applies to it and leaves the other at 0.
+`processHop` is allocation-free, deterministic, unaware of `hostBlock`, and adds no
 delay beyond what `latencySamples()` declares. Either input side may be narrower than
 `numChannels` and one pointer may appear in several slots — `numChannels` counts *processed*
 channels, never a bus width — so per-channel state is keyed by index, not by address.
@@ -57,8 +58,11 @@ that forces `p = -1` is the shell's (`EngineChain.h`), not this stage's.
   three-argument constructor (the two-argument one installs neither); the normalizer arrives through
   `installLevelNormalizer` and is asserted present at install time, because it is sized for the hop
   in `prepare`.
-- **No gain and no delay of its own.** `latencySamples()` and `wetDelaySamples()` forward untouched;
-  the dry path needs no buffer because the scheduler's pre-fill delays everything it drains, dry
+- **No gain and no delay of its own.** `wetDelaySamples()` forwards untouched; `latencySamples()`
+  currently returns `0` — a hand change the user keeps (2026-12-02), which flattens the declaration
+  across a mode switch and leaves it below both engines' own `W` by choice, not by oversight
+  (`docs/decisions.md` F-036 records the call, and four `MixEngineTests` legs are red because of it).
+  The dry path needs no buffer because the scheduler's pre-fill delays everything it drains, dry
   included. Bypass crossfades rather than reroutes, so it never moves the declared latency.
 - **Ramps are in the sample domain:** `setBlendTarget` / `setOutputGainTarget` / `setBypassTarget`
   step once per output sample — 20 ms for blend and gain, 10 ms for bypass, the last step assigning
@@ -148,17 +152,24 @@ the two rules the map cannot see: `chA ≤ kMaxMainBusChannels` (2) and `chOut =
 
 Names the configuration a prepared transport was built for, so a re-prepare is earned rather than
 assumed: `sampleRate`, `hostBlock`, `channels`, `sidechainChannels`, `outputChannels`, `hop`,
-`grainLength`, compared by defaulted `operator==`.
+`grainLength`, `irLength`, `mode`, compared by defaulted `operator==`.
 
 - The fields are the ones the rings, the engine and the pre-fill were built from. Blend, gain,
   bypass and the level dials are absent: those move through targets, not geometry.
 - **`grainLength` is the post-clamp value** — the shell's `clampGrainLength` maps several dial
   positions onto one running length, and only the running length sizes buffers.
+- **Each engine's length is 0 where that engine is not installed** (the `EngineConfig` convention),
+  so the IR dial moves without disturbing a grain transport and vice versa (D-047). `mode` is the
+  shell's builder axis as a number — Engine never interprets it — and the two separate length
+  fields are what stop a grain `8192` → IR `8192` switch reading as already prepared (D-048).
+  Because that switch also changes a length, no shell leg can show `mode` is compared at all
+  (F-038): `reconfigure: mode alone forces a re-prepare` is its only witness.
 - **`maxHostBlock` is not a field** — it is `maxHostBlockFor(hostBlock)`; storing both gives two
   places to disagree.
 - Equality only, no policy: allowance is `LayoutGate`'s, consequences are the shell's
-  `configureRings`. 32 bytes, `static_assert`ed; the shell holds it in a `std::optional`, and the
-  refusal path **clears** it, so a configuration that was never built can never be "already prepared".
+  `configureRings`. 40 bytes (`double` + 8 `int`, no tail padding), `static_assert`ed; the shell
+  holds it in a `std::optional`, and the refusal path **clears** it, so a configuration that was
+  never built can never be "already prepared".
 
 ## HopScheduler
 

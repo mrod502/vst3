@@ -6,10 +6,11 @@ processor and the test harness use. Everything below the shell is `src/Engine`, 
 
 | File | Role |
 |---|---|
-| `EntangleProcessor.h/.cpp` | buses, parameters, `processBlock`, layout gate and re-prepare guard, `layoutReport()`, the display ring's owner |
+| `EntangleProcessor.h/.cpp` | buses, parameters, `processBlock`, layout gate and re-prepare guard, the display ring's owner |
+| `EntangleProcessorReport.cpp` | the report half: `layoutReport()`, `refreshLayoutReport()`, the trace accessors and the report's four formatting words, which are file-local to this TU. Split from `EntangleProcessor.cpp` to keep both files inside the 500-line rule (AGENTS §2); nothing in it decides behaviour — it renders state the other TU wrote |
 | `EntangleEditor.h/.cpp` | the kit's shell: twenty-two components, three engine-truth readouts, two display panels and the correction meter, a 100 ms tick |
 | `SheetLayout.h/.cpp` | `entangle::sheet`: the geometry figures one layout pass reads (`Geometry`) and the eight `place*` functions that turn a box and those figures into component rects. Placement arithmetic lives here so the editor stays the thing that owns widgets |
-| `EngineChain.h` | `entangle::makeChain` / `makeShippedChain` — the one place the shipped chain is assembled |
+| `EngineChain.h` | `entangle::EngineMode`, `entangle::makeChain(factory, mode, variant)` / `makeShippedChain` — the one place the shipped chain is assembled, and the one place the engine is chosen |
 | `Entangle.h.in` | template for the generated `Entangle.h` |
 
 **Never edit `src/Entangle/Entangle.h`** — `configure_file` regenerates it from `Entangle.h.in` on
@@ -32,11 +33,19 @@ every configure, silently discarding a hand edit.
 | Bypass | bool | off |
 | Normalisation amount | 0 … 1, step 1/128 | 1.0 |
 | Silence floor | −90 … −20 dB, step 0.125 dB | −60 dB |
+| Engine mode | choice Grain / Live IR | Grain |
+| IR length | choice 4096 … 98304 | 16384 |
 
-The two choice parameters are **indexed by position in a saved preset**, so their declaration order is
-part of the file format: append new parameters, never insert. The floats and the bool are looked up by
-id. Both quantisations are dyadic because a `juce::NormalisableRange` with a non-dyadic interval
-cannot express its own default or endpoints.
+**The hop and grain-length choices are indexed by position in a saved preset**, so their declaration order is
+part of the file format: append new parameters, never insert. Everything appended — the floats, the bool and the
+two mode-axis choices — is looked up by id, and an appended parameter's default must be what the existing files
+already mean, because they carry no value for it: `Grain` is index 0 for that reason, not preference (D-048).
+Both quantisations are dyadic because a `juce::NormalisableRange` with a non-dyadic interval cannot express its
+own default or endpoints.
+
+**Mode and IR length are not automatable** (`withAutomatable(false)`, as hop and grain length already are): a
+change to either re-prepares every ring, and D-048's re-prepare drops the tail and snaps the three ramps, so a
+host automating one would get a dropout at its automation rate.
 
 **Blend is `q ∈ [0, 1]`: `q = 0` is dry A, `q = 1` — the default — is the convolution, and dry B reaches the
 output at no position (D-038).** `entangle::effectiveBlend(q, sidechainActive)` in `EngineChain.h` is the one
@@ -51,10 +60,21 @@ asked for a positive `p`. Two consequences nothing downstream may re-derive:
 
 ## What the shell decides
 
-- **The chain is built once, in one function**, and has three consumers: the processor, and — through
-  `tools/harness` — `OfflineRender` and `ShellTests`. A harness must never assemble a chain of its own,
-  and must not recompile this directory's sources into its own archive either: a static archive lets a
-  recompiled copy of `EngineChain` replace the plugin's, with every leg green.
+- **The chain is built in one function, whichever call builds it**, and has three consumers: the processor, and —
+  through `tools/harness` — `OfflineRender` and the `ShellTests`/`ModeTests` pair. A harness must never assemble a
+  chain of its own, and must not recompile this directory's sources into its own archive either: a static
+  archive lets a recompiled copy of `EngineChain` replace the plugin's, with every leg green.
+- **`makeChain(factory, mode, variant)` installs whichever engine `mode` names** (D-048) and nothing else moves
+  with it: the mix law, the safety stages, their order and the latency figure are the same chain either way,
+  which is what lets D-047 say a mode switch moves no host compensation. `mode` is a second axis rather than a
+  fifth `ChainVariant`, so a leg that names a variant is not also silently naming an engine. No `if (mode == …)`
+  exists below this directory — nothing in `MixEngine`, the safety stages, `ChannelMap`, `LayoutGate` or
+  `HopScheduler` reads it.
+- **Only a mode change builds a second chain.** `engine` and the `HopScheduler` that borrows it are
+  `std::unique_ptr`s, and `configureRings` replaces both when the key's mode differs from the installed one —
+  inside `suspendProcessing(true)`, off the audio thread. No other arrival rebuilds: a hop, grain-length or
+  IR-length move re-prepares the rings over the engine already installed, so the safety stages keep their state
+  across every change except the one that cannot (D-048).
 - **`clampGrainLength(chosen, hop)`** maps several dial positions onto one running length; the CPU
   bound and the buffers follow the running length, not the dial.
 - **`maxHostBlockFor(hostBlock)`** is a floor, not a cap, with a documented consequence (ring sizes —
@@ -62,9 +82,16 @@ asked for a positive `p`. Two consequences nothing downstream may re-derive:
 - **Layout:** `isBusesLayoutSupported` and `configureRings` both call `engine::gateLayout`, so a layout
   the rule rejects is refused with a named reason rather than met with silence. `configureRings` keeps
   an `std::optional<engine::ReconfigureKey>` and re-prepares only when it changes; a refusal clears it.
+- **`configureRings` is reached from `prepareToPlay`, from `processorLayoutsChanged`, and from the four dials
+  that decide what the transport is built for** — hop, grain length, mode and IR length — the dials by
+  `parameterChanged` → `triggerAsyncUpdate` → `handleAsyncUpdate` → `reconfigureSafely`, which holds
+  `suspendProcessing(true)` around it and declines while `getSampleRate()` is still 0, leaving the prepare the
+  host eventually makes to land the move. `AsyncUpdater` is a **public** base so a console leg can flush that
+  deferral with `handleUpdateNowIfNeeded()` instead of waiting on a dispatch loop this build does not compile.
 - **`layoutReport()`** renders what the plugin was *told* as one `key=value` line — bus counts and
-  `getDescription()` per bus, the gate's verdict and rule, processed count, `R`, hop, requested and
-  running grain length, host block against the floor, sidechain active, effective blend, plus
+  `getDescription()` per bus, the gate's verdict and rule, processed count, `R`, hop, the `mode` word
+  (`grain`/`liveir`), requested and running grain length (`Lrun` is 0 in mode 2) and `Lir`, host block against
+  the floor, sidechain active, effective blend, plus
   `prepares=`/`skipped=`. It goes to the editor's readout and to `juce::Logger` behind a
   `MessageManager::existsAndIsCurrentThread()` test. Host answers collected against it go in
   `docs/host-layout-matrix.md`.
@@ -144,11 +171,12 @@ cmake --build "$R" --target vstplug_VST3 -j4      # also vstplug_Standalone
 find "$R" -name '*.vst3'                           # verify the artefact path, don't guess
 ```
 
-Shell behaviour is decided by `OfflineRender` (sections §5.19–§5.23), `ShellTests` and
-`CrossProductTests` — see `tools/AGENTS.md`.
+Shell behaviour is decided by `OfflineRender` (sections §5.19–§5.23), `ShellTests`, `CrossProductTests` and
+`ModeTests` — see `tools/AGENTS.md`.
 
 ## Decisions
 
 D-001, D-002, D-011, D-021, D-022, D-023, D-026, D-027, D-031 (the placement pass reads measurements), D-038
-(the `[0, 1]` dial, its default and the pin), F-025,
-F-031 — `docs/decisions.md`.
+(the `[0, 1]` dial, its default and the pin), D-047 (`R` is the hop for whichever engine is installed), D-048
+(the mode dial: a re-prepare, not a crossfade, and an appended parameter whose default is the old engine),
+F-025, F-031 — `docs/decisions.md`.

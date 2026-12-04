@@ -5,11 +5,12 @@ Harnesses, test programs and measurement instruments. Nothing here ships.
 | Target | Kind | What it is |
 |---|---|---|
 | `EntangleHarnessCore` | static lib, JUCE-light | `Stream`, the sample-rate/block/tolerance constants, the three `Shape`s, 11 seeded generators, the block-plan helpers, the eight metrics |
-| `EntangleHarnessShell` | static lib, links `vstplug` | the `BusSetup` layouts, the drivers, the render routes, the three expectations with their optional `FailDump`, `writeWav`, `ReportLogFilter`, and **the one accepted-layout table** (`acceptedLayouts()` plus the comparison helpers) |
+| `EntangleHarnessShell` | static lib, links `vstplug` | the `BusSetup` layouts, the drivers, the render routes, the three expectations with their optional `FailDump`, `writeWav`, `ReportLogFilter`, **the one accepted-layout table** (`acceptedLayouts()` plus the comparison helpers) and **the one parameter-order table** (`shippedParameterOrder()`, §5.22 C6 and the `mode:` positional leg both weigh it — two copies of a file format is the bug the lift exists to prevent) |
 | `EntangleAllocWatch` | INTERFACE | `AllocWatch.hpp` + `entangle_enable_alloc_watch(<target>)`, which appends the one `AllocWatchShim.cpp` to one binary |
 | `OfflineRender` | console app, in CTest | renders through the plugin's shared code and prints a numbered section log — one CTest case, not a suite |
 | `ShellTests` | Catch2, in CTest | `"harness: "` cases — shell identity, block-plan invariance, the dry path delayed by `R`, generator reproducibility, the failure dump, the tripwire controls |
 | `CrossProductTests` | Catch2, in CTest | the accepted-layout × callback-plan matrix; the quick arm at H = 512 / `L` = 1024 and the long arm carrying the `"cross product long: "` prefix at the shipped H = 128 / `L` = 8192 |
+| `ModeTests` | Catch2, in CTest | `"mode: "` cases — the engine axis as a host meets it: the mode and IR-length dials, the re-prepare they defer (flushed with `handleUpdateNowIfNeeded`, never a wait), the latency a switch must not move, the dry endpoint under the live-IR engine, the parameter positions a saved preset addresses and their by-id round trip, and the dropout table D-048 owes |
 | `UiProbe` | Catch2, in CTest | `"ui: probe: "` — the kit's and the display panels' pixels, sampled from an offscreen `paintEntireComponent` |
 | `UiAllocTests` | Catch2, in CTest | `"ui: alloc: "` — allocations inside one paint, as equalities against the same drawing without the kit |
 | `CpuBaseline` | console app, **not** in CTest | per-callback cost figures |
@@ -24,8 +25,8 @@ Harnesses, test programs and measurement instruments. Nothing here ships.
 - **One `operator new` replacement per binary.** An allocation-counting program owns the hook alone;
   `entangle_enable_alloc_watch` applied twice to a target is a silent no-op, and what stays a
   duplicate-symbol error is a *second, different* replacement reaching the same link line.
-- **New shell legs go in `ShellTests` or `CrossProductTests`, not into `OfflineRender`.** A section may
-  be migrated out of the monolith only by its own item, with its own mutation proof.
+- **New shell legs go in `ShellTests`, `CrossProductTests` or `ModeTests`, not into `OfflineRender`.** A section
+  may be migrated out of the monolith only by its own item, with its own mutation proof.
 - **Cost and footprint programs are not assertions.** `CpuBaseline` and `PrepareFootprint` print figures
   and exit 0; wall-clock and byte counts on a shared host are not pass/fail signals, which is why they
   stay out of CTest.
@@ -47,7 +48,7 @@ Harnesses, test programs and measurement instruments. Nothing here ships.
 
 ```bash
 R="${BUILD_ROOT:-build}/release"
-cmake --build "$R" --target OfflineRender ShellTests CrossProductTests -j4
+cmake --build "$R" --target OfflineRender ShellTests CrossProductTests ModeTests -j4
 ctest --test-dir "$R" -R OfflineRender --output-on-failure
 ctest --test-dir "$R" -E "OfflineRender|cross product long" --output-on-failure
 "$R/tools/PrepareFootprint_artefacts/Release/PrepareFootprint"

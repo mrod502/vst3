@@ -2,58 +2,8 @@
 #include "EntangleEditor.h"
 #include "Entangle.h"
 #include <LayoutGate.hpp>
-#include <PanelGeometry.hpp>
 #include <algorithm>
 #include <iostream>
-
-namespace
-{
-/** The report's two gate words. The harness keeps its own mapping and compares this one
-    against it field by field, so a report that names a verdict the gate did not return
-    reddens a leg rather than quietly describing a layout that is not running. */
-const char* gateVerdictText(engine::LayoutVerdict verdict) noexcept
-{
-    switch (verdict)
-    {
-        case engine::LayoutVerdict::accepted:
-            return "accepted";
-        case engine::LayoutVerdict::mainWidth:
-            return "mainWidth";
-        case engine::LayoutVerdict::mainCountMismatch:
-            return "mainCountMismatch";
-        case engine::LayoutVerdict::channelRule:
-            return "channelRule";
-    }
-    return "unknown";
-}
-
-const char* gateRuleText(engine::ChannelMapStatus status) noexcept
-{
-    switch (status)
-    {
-        case engine::ChannelMapStatus::ok:
-            return "ok";
-        case engine::ChannelMapStatus::empty:
-            return "empty";
-        case engine::ChannelMapStatus::asymmetric:
-            return "asymmetric";
-        case engine::ChannelMapStatus::countMismatch:
-            return "countMismatch";
-        case engine::ChannelMapStatus::exceedsCapacity:
-            return "exceedsCapacity";
-    }
-    return "unknown";
-}
-
-/* The counters are formatted where the report is read, not where its body was built: a declined arrival
-   never reaches refreshLayoutReport, so this is the only outside view of a skipped re-prepare. Callers
-   hold layoutReportLock. */
-juce::String layoutReportCounters(int prepares, int skipped)
-{
-    return "entangle layout prepares=" + juce::String(prepares)
-           + " skipped=" + juce::String(skipped) + " ";
-}
-}
 
 juce::AudioProcessorValueTreeState::ParameterLayout EntangleAudioProcessor::makeLayout()
 {
@@ -64,6 +14,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout EntangleAudioProcessor::make
     juce::StringArray grainLengthNames;
     for (const int length : grainLengthValues)
         grainLengthNames.add(juce::String(length));
+
+    juce::StringArray irLengthNames;
+    for (const int length : irLengthValues)
+        irLengthNames.add(juce::String(length));
+
+    juce::StringArray modeNames;
+    for (const char *name : engineModeNames)
+        modeNames.add(juce::String(name));
 
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
     layout.add(
@@ -97,7 +55,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout EntangleAudioProcessor::make
             juce::NormalisableRange<float>{silenceFloorMinDb, silenceFloorMaxDb,
                                            silenceFloorStepDb},
             silenceFloorDefaultDb,
-            juce::AudioParameterFloatAttributes().withLabel("dB")));
+            juce::AudioParameterFloatAttributes().withLabel("dB")),
+        /* Appended after everything above, for the same reason as the four ahead of them, and with the hop and
+           grain-length dials' `withAutomatable(false)`: a mode or IR-length change re-prepares every ring, and
+           D-048's re-prepare drops the tail and snaps the three ramps. A host automating either dial would get
+           a dropout at its automation rate, which is the reason neither is a modifiable parameter (D-048). */
+        std::make_unique<juce::AudioParameterChoice>(
+            juce::ParameterID{modeParameterId, 1}, "Engine mode", modeNames, defaultModeIndex,
+            juce::AudioParameterChoiceAttributes().withAutomatable(false)),
+        std::make_unique<juce::AudioParameterChoice>(
+            juce::ParameterID{irLengthParameterId, 1}, "IR length", irLengthNames,
+            defaultIrLengthIndex,
+            juce::AudioParameterChoiceAttributes().withAutomatable(false)));
     return layout;
 }
 
@@ -110,11 +79,13 @@ EntangleAudioProcessor::EntangleAudioProcessor()
                          .withInput("Sidechain", juce::AudioChannelSet::stereo(), false)
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts(*this, nullptr, "PARAMETERS", makeLayout()),
-      engine(entangle::makeShippedChain(transformFactory)),
-      scheduler(*engine)
+      engine(entangle::makeChain(transformFactory, installedMode, entangle::ChainVariant::Shipped)),
+      scheduler(std::make_unique<engine::HopScheduler>(*engine))
 {
     apvts.addParameterListener(hopParameterId, this);
     apvts.addParameterListener(grainLengthParameterId, this);
+    apvts.addParameterListener(modeParameterId, this);
+    apvts.addParameterListener(irLengthParameterId, this);
     buf.resize(1 << 16);
 }
 
@@ -122,6 +93,8 @@ EntangleAudioProcessor::~EntangleAudioProcessor()
 {
     apvts.removeParameterListener(hopParameterId, this);
     apvts.removeParameterListener(grainLengthParameterId, this);
+    apvts.removeParameterListener(modeParameterId, this);
+    apvts.removeParameterListener(irLengthParameterId, this);
 }
 
 const juce::String EntangleAudioProcessor::getName() const
@@ -224,6 +197,34 @@ int EntangleAudioProcessor::grainLengthSamples() const
                             hopValues[static_cast<std::size_t>(currentHopIndex())]);
 }
 
+int EntangleAudioProcessor::currentModeIndex() const
+{
+    const auto *raw = apvts.getRawParameterValue(modeParameterId);
+    if (raw == nullptr)
+        return defaultModeIndex;
+
+    return juce::jlimit(0, static_cast<int>(engineModeNames.size()) - 1, static_cast<int>(raw->load()));
+}
+
+int EntangleAudioProcessor::currentIrLengthIndex() const
+{
+    const auto *raw = apvts.getRawParameterValue(irLengthParameterId);
+    if (raw == nullptr)
+        return defaultIrLengthIndex;
+
+    return juce::jlimit(0, static_cast<int>(irLengthValues.size()) - 1, static_cast<int>(raw->load()));
+}
+
+entangle::EngineMode EntangleAudioProcessor::requestedEngineMode() const noexcept
+{
+    return engineModeForIndex(currentModeIndex());
+}
+
+int EntangleAudioProcessor::requestedIrLengthSamples() const
+{
+    return irLengthValues[static_cast<std::size_t>(currentIrLengthIndex())];
+}
+
 void EntangleAudioProcessor::configureRings(double sampleRateToUse, int samplesPerBlock)
 {
     auto *sidechainBus = getBus(true, 1);
@@ -232,7 +233,15 @@ void EntangleAudioProcessor::configureRings(double sampleRateToUse, int samplesP
     entangle::ChainConfig chain;
     chain.sampleRate = sampleRateToUse;
     chain.hop = hopValues[static_cast<std::size_t>(currentHopIndex())];
-    chain.grainLength = clampGrainLength(requestedGrainLengthSamples(), chain.hop);
+    chain.mode = requestedEngineMode();
+    /* Each engine's length is 0 where that engine is not installed — the convention `EngineConfig` states for
+       both fields — so a dial belonging to the engine that is *not* running cannot move a figure this one is
+       sized on, and so cannot re-prepare a transport it does not touch (D-047). The dial keeps its value; the
+       report's `Lreq` reads it live and its `Lir` reads the mode 2 one. */
+    chain.grainLength = chain.mode == entangle::EngineMode::Grain
+                            ? clampGrainLength(requestedGrainLengthSamples(), chain.hop)
+                            : 0;
+    chain.irLength = chain.mode == entangle::EngineMode::LiveIr ? requestedIrLengthSamples() : 0;
     chain.channels = getChannelCountOfBus(true, 0);
     chain.sidechainChannels = sidechainIsLive ? getChannelCountOfBus(true, 1) : 0;
     chain.outputChannels = getChannelCountOfBus(false, 0);
@@ -257,16 +266,20 @@ void EntangleAudioProcessor::configureRings(double sampleRateToUse, int samplesP
         return;
     }
 
-    /* Conditional re-prepare (D-022 B): the seven-field key is the whole configuration the rings, the engine
+    /* Conditional re-prepare (D-022 B): the nine-field key is the whole configuration the rings, the engine
        and the pre-fill were built for, so an arrival that changes none of them rebuilds nothing and drops no
-       tail. `grainLength` is the post-clamp value, so a dial move the clamp swallows reads as no change. */
+       tail. `grainLength` is the post-clamp value, so a dial move the clamp swallows reads as no change, and
+       each length is 0 unless its own engine is the installed one — which leaves `mode` as the field that makes
+       a switch from grain `8192` to IR `8192` a change rather than a no-op (D-048's trap). */
     const engine::ReconfigureKey key{sampleRateToUse,
                                      samplesPerBlock,
                                      chain.channels,
                                      chain.sidechainChannels,
                                      chain.outputChannels,
                                      chain.hop,
-                                     chain.grainLength};
+                                     chain.grainLength,
+                                     chain.irLength,
+                                     static_cast<int>(chain.mode)};
     if (preparedKey.has_value() && *preparedKey == key)
     {
         {
@@ -279,116 +292,27 @@ void EntangleAudioProcessor::configureRings(double sampleRateToUse, int samplesP
     preparedKey = key;
     engineConfig = schedulerConfig.engine;
 
+    /* A mode change installs a different engine, and the builder is the only place that happens (D-048).
+       `HopScheduler` borrows the chain, so both are replaced together, and here: inside the branch the key
+       guard just earned, under `reconfigureSafely`'s `suspendProcessing(true)`, before the new chain is
+       given its parameter targets, its display sink and its first prepare. Every other arrival re-prepares
+       the chain already installed, so a hop or grain-length move does not reset the safety stages with it. */
+    if (installedMode != chain.mode || engine == nullptr)
+    {
+        engine = entangle::makeChain(transformFactory, chain.mode, entangle::ChainVariant::Shipped);
+        scheduler = std::make_unique<engine::HopScheduler>(*engine);
+        installedMode = chain.mode;
+    }
+
     pushParameterTargets();
 
     /* The display's window is rebuilt with every other ring here, and before the engine is prepared: the
        sink holds a bare pointer to it, so the ring has to be the thing that exists first (D-027). */
     installTracePublication (sampleRateToUse, chain.hop);
 
-    scheduler.prepare(schedulerConfig);
+    scheduler->prepare(schedulerConfig);
     setLatencySamples(schedulerConfig.engine.latencySamples);
     refreshLayoutReport(layout, chain, sampleRateToUse, samplesPerBlock);
-}
-
-void EntangleAudioProcessor::installTracePublication (double sampleRateToUse, int hop)
-{
-    /* The window is the panels', read here because the shell is the one place both halves are visible
-       (AGENTS §8). +1 so a full window always fits rather than lapping itself by one hop at the exact
-       boundary; the ring rounds up to a power of two, and its capacity is the figure `traceDepth` reports. */
-    const auto hops = sampleRateToUse > 0.0 && hop > 0
-                          ? static_cast<std::size_t> (ui::kTraceWindowSeconds * sampleRateToUse
-                                                      / static_cast<double> (hop) + 1.0)
-                          : 1;
-
-    const juce::ScopedLock scoped (traceLock);
-
-    /* Park, rebuild, re-borrow: the sink is read on the hop path and is not atomic, so the swap is staged
-       through the null state rather than pointing at a ring that is half-replaced. */
-    engine->installTraceSink ({});
-    traceRing = std::make_unique<container::TraceRing<engine::TraceSnapshot>> (hops);
-    engine->installTraceSink (engine::TraceSink {traceRing.get()});
-}
-
-std::size_t EntangleAudioProcessor::traceWindow (std::span<engine::TraceSnapshot> destination) const
-{
-    const juce::ScopedLock scoped (traceLock);
-    return traceRing != nullptr ? traceRing->peekNewestInto (destination) : 0;
-}
-
-bool EntangleAudioProcessor::traceLatest (engine::TraceSnapshot& destination) const
-{
-    const juce::ScopedLock scoped (traceLock);
-    return traceRing != nullptr && traceRing->newest (destination);
-}
-
-double EntangleAudioProcessor::traceSecondsPerHop() const noexcept
-{
-    return engineConfig.sampleRate > 0.0 && engineConfig.hop > 0
-               ? static_cast<double> (engineConfig.hop) / engineConfig.sampleRate
-               : 0.0;
-}
-
-std::size_t EntangleAudioProcessor::traceDepth() const noexcept
-{
-    const juce::ScopedLock scoped (traceLock);
-    return traceRing != nullptr ? traceRing->capacity() : 0;
-}
-
-juce::String EntangleAudioProcessor::layoutReport() const
-{
-    const juce::ScopedLock scoped(layoutReportLock);
-    return layoutReportCounters(prepareCount, skippedArrivalCount) + layoutReportBody;
-}
-
-/* The one place the report is written (D-023 B): the configuration just built, read back off the live buses
-   rather than from `chain`, so a field that disagrees with an accessor is a bug in one of the two. The log
-   line goes out only when a message manager exists and this thread is it — `writeToLog` can block. */
-void EntangleAudioProcessor::refreshLayoutReport(const engine::LayoutDecision& decision,
-                                                 const entangle::ChainConfig& chain,
-                                                 double sampleRateToUse, int samplesPerBlock)
-{
-    auto describeBus = [](const char* name, const juce::AudioProcessor::Bus* bus)
-    {
-        if (bus == nullptr)
-            return juce::String(name) + "=0 " + juce::String(name) + "Name=[none] " + name + "En=0";
-
-        const auto& set = bus->getCurrentLayout();
-        return juce::String(name) + "=" + juce::String(set.size())
-               + " " + name + "Name=[" + set.getDescription() + "]"
-               + " " + name + "En=" + juce::String(bus->isEnabled() ? 1 : 0);
-    };
-
-    juce::String body;
-    juce::String report;
-    {
-        const juce::ScopedLock scoped(layoutReportLock);
-        ++prepareCount;
-
-        body = "inBuses=" + juce::String(getBusCount(true))
-               + " outBuses=" + juce::String(getBusCount(false))
-               + " " + describeBus("mainIn", getBus(true, 0))
-               + " " + describeBus("side", getBus(true, 1))
-               + " " + describeBus("mainOut", getBus(false, 0))
-               + " gate=" + gateVerdictText(decision.verdict)
-               + "/" + gateRuleText(decision.rule)
-               + " processed=" + juce::String(decision.processed)
-               + " outCh=" + juce::String(getTotalNumOutputChannels())
-               + " rate=" + juce::String(sampleRateToUse)
-               + " hop=" + juce::String(chain.hop)
-               + " Lreq=" + juce::String(requestedGrainLengthSamples())
-               + " Lrun=" + juce::String(chain.grainLength)
-               + " R=" + juce::String(getLatencySamples())
-               + " block=" + juce::String(samplesPerBlock) + "/"
-               + juce::String(chain.maxHostBlock)
-               + " sideActive=" + juce::String(sidechainActive ? 1 : 0)
-               + " blendEff=" + juce::String(effectiveBlendPosition(), 3);
-
-        layoutReportBody = body;
-        report = layoutReportCounters(prepareCount, skippedArrivalCount) + body;
-    }
-
-    if (juce::MessageManager::existsAndIsCurrentThread())
-        juce::Logger::writeToLog(report);
 }
 
 float EntangleAudioProcessor::rawParameter(const juce::String &parameterId, float fallback) const noexcept
@@ -436,10 +360,12 @@ void EntangleAudioProcessor::parameterChanged(const juce::String &parameterID, f
 {
     juce::ignoreUnused(newValue);
 
-    // A hop or grain-length change re-prepares every ring. AsyncUpdater moves that work to the
+    // A hop, grain-length, mode or IR-length change re-prepares every ring. AsyncUpdater moves that work to the
     // message thread even if a host poked the parameter from elsewhere, which is what makes the
-    // suspend round-trip in reconfigureSafely safe to make.
-    if (parameterID == hopParameterId || parameterID == grainLengthParameterId)
+    // suspend round-trip in reconfigureSafely safe to make. Mode is the third user of that route (D-048) and
+    // takes its dropout with it: no crossfade is being built between two engines.
+    if (parameterID == hopParameterId || parameterID == grainLengthParameterId
+        || parameterID == modeParameterId || parameterID == irLengthParameterId)
         triggerAsyncUpdate();
 }
 
@@ -469,11 +395,11 @@ void EntangleAudioProcessor::releaseResources()
 
 void EntangleAudioProcessor::reset()
 {
-    /* scheduler.reset() restores the output ring's latency pre-fill, without which the previous
+    /* scheduler->reset() restores the output ring's latency pre-fill, without which the previous
        take's tail plays over the new one. Targets go in first because that call also snaps the mix
        ramps onto the targets they hold — after it, the new transport opens on the last setting. */
     pushParameterTargets();
-    scheduler.reset();
+    scheduler->reset();
 }
 
 void EntangleAudioProcessor::processBlock(juce::AudioBuffer<float> &buffer,
@@ -497,12 +423,12 @@ void EntangleAudioProcessor::processBlock(juce::AudioBuffer<float> &buffer,
     if (sidechainActive)
     {
         const auto sideIn = getBusBuffer(buffer, true, 1);
-        scheduler.process(mainIn.getArrayOfReadPointers(), sideIn.getArrayOfReadPointers(),
+        scheduler->process(mainIn.getArrayOfReadPointers(), sideIn.getArrayOfReadPointers(),
                           mainOut.getArrayOfWritePointers(), activeChannels, numSamples);
         return;
     }
 
-    scheduler.process(mainIn.getArrayOfReadPointers(), nullptr,
+    scheduler->process(mainIn.getArrayOfReadPointers(), nullptr,
                       mainOut.getArrayOfWritePointers(), activeChannels, numSamples);
 }
 

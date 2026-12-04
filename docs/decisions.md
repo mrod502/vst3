@@ -38,6 +38,13 @@ superseded rule is not restated: the surviving rule says what applies, and the S
 | D-031 | Text fits by measured deficit: widen, squeeze or reword, per word | Accepted (M11); user rulings; closes A-1 |
 | D-037 | Clash Display vendored under the FFL; ramp re-fit to the old cap | Accepted (M11); licence read, not answered by ITF |
 | D-038 | Blend on `[0, 1]`: 0 dry A, 1 the convolution; dry B out of the sum; the datum off the sheet | Accepted (M11); measured, 16 arms run |
+| D-039 | M7 holds until a second engine exists; its owed figures stay open | Accepted (M7 planning); no code change |
+| D-040 | Cost figures name their FFT engine; then the bundle carries a permissive backend | Accepted (M7 planning); licence recorded pre-landing |
+| D-045 | Mode 2: the sidechain snapshot is the IR, A streams; no selector, no symmetrized variant | Accepted (M6 planning); roles settled by the implementation |
+| D-046 | Mode 2's convolver is custom, on the `IFft` seam; the spike becomes a screening | Accepted (M6 planning); screened 2026-11-25, none adopted |
+| D-047 | `P = H`, `F = 2P`: mode 2's delay is `P`, `R` stays the hop | Accepted (M6 planning); nothing to reconcile between modes |
+| D-048 | A mode change re-prepares; both engines never resident; the switch-click row struck | Accepted (M6 planning); the dropout is measured, not hidden |
+| D-049 | IR refresh: periodic + freeze hold; rebuild spread; equal-power kernel crossfade | Accepted (M6 planning); law reversed on `05`'s measured `ρ` |
 | F-001 | JUCE 9 latency plumbing | Finding |
 | F-002 | `/tmp` was noexec and broke juceaide | Fixed; the `o:` caveat stands |
 | F-003 | JUCE real-only FFT: per-engine scaling, locking fallback | Finding |
@@ -70,6 +77,7 @@ superseded rule is not restated: the surviving rule says what applies, and the S
 | F-031 | Four UI legs gated box positions and printed a verdict on the words | Finding; closed by D-031 |
 | F-032 | A quantum guard that reads a parameter through its own constant sees nothing | Finding; from D-038 |
 | F-033 | A Bundle-only generator expression in POST_BUILD stops the project configuring on Linux | Finding; guarded `if(APPLE)` |
+| F-034 | FFTW runs here; a release binary finds the fallback, and asks it unaligned | Finding; spent §4.3's packing premise |
 
 ---
 
@@ -2518,3 +2526,490 @@ after it, and its text names a generator expression rather than a platform, so t
 
 **The rule.** An expression or command that means something on one platform goes inside `if(<platform>)` in the same
 change that adds it. The re-sign is guarded now; on macOS the expression still evaluates and the step is unchanged.
+
+## D-039 — M7 holds until a second engine exists; the figures it owes stay open
+
+**Status:** Accepted (M7 planning, 2026-11-24). No code change. The milestone is held, not descoped.
+
+**Decision.** M7 does not start until `plan/M6-live-ir-mode.md` has shipped a second engine. No M7 item is
+re-scoped to mode 1 alone and no mode-2 work is pulled into M6 beyond what M6's own plan asks. When it opens, its
+item 01 runs first, and the budget table is written against both engines — a single-engine curve cannot be
+reinterpreted into a two-engine one afterwards.
+
+**Why.** M7 opens "Depends on: M6 (both engines complete, with CPU baselines)". The tree has one engine:
+`grain::GrainConvolutionEngine` is the only implementation of `engine::Engine` in `src/`, and there is no IR
+length, no partitioned convolution, no mode switch and no third-party convolver anywhere. §3's convolver-library
+carry-over, §4.6's IR-rebuild thread, §4.7's zero-latency head and §7's `L_ir = 1 s` budget row have no subject to
+act on, and a budget written for a configuration that cannot be constructed is not a budget.
+
+**Cost of the hold — three deferrals left with no producer.** D-021 B's per-channel CPU trigger, D-019's
+shared-spectrum precondition, and the note at `src/Engine/LayoutGate.hpp:11-14` naming "M7's per-channel cost
+curve" all wait on a figure only M7 item 01 produces. They stay open; the hold is not an answer to any of them, and
+the mode-1 figures on record (F-007, D-008's cost table) are not the curve they ask for.
+
+**Revisit trigger.** M6's second engine passing the quick run set. Then `plan/M7-impl-plan/INDEX.md` §10 applies
+from item 01.
+
+## D-040 — Every cost figure names its FFT engine; then the bundle carries a permissive backend
+
+**Status:** Accepted (M7 planning, 2026-11-24). Policy taken; the code is M7 item 02's. D-006's contract and
+mechanism stand — this adds an identity rule and a second implementation behind the same seam.
+
+**Decision.** Two steps, in this order, and the first is not optional.
+
+1. **Identity before figures.** `CpuBaseline` and `PrepareFootprint` print the selected engine on their first line
+   beside the host and build type, and **a cost figure quoted without its engine is not evidence**. Identity comes
+   from a positive probe of the loaded object — a symbol lookup against the engine's own exported names, in the
+   process that ran the transform — never from `forwardGain()`, which D-006 records as unable to distinguish
+   engines, and never from `DT_NEEDED`, which cannot see an engine JUCE loads with `dlopen`.
+2. **Then a backend the bundle carries.** One permissively licensed implementation — pocketfft (BSD-3) or PFFFT
+   (BSD-style), chosen on a measured comparison against each other and against whatever engine the machine already
+   provides — lands as its own JUCE-light library implementing `fft::IFft`, selected at prepare, with the JUCE
+   adapter kept as a portable fallback and `fft::Dft` kept as the oracle in tests. It plans aligned, which the JUCE
+   wrapper does not.
+
+**Licence and build impact** (AGENTS §8, recorded before anything lands). Both candidates are BSD-family and
+compatible with the project's GPL v3. Neither is fetched at configure time: the source is vendored, so a clone
+configures with no download and the shipped bundle carries its transform instead of discovering one at runtime.
+D-006's licence exposure is **not** revoked — `JUCE_DSP_USE_SHARED_FFTW=1` still lands FFTW in every non-Apple build
+for as long as the JUCE adapter is compiled in, and D-006's "blocking before first distribution" row stays open.
+What changes is that a further option becomes real: a binary that carries its own transform rather than hoping to
+find FFTW on the machine. Which backend a released bundle ships with stays the user's distribution call, not this
+milestone's.
+
+**Revisit trigger.** Any engine swap; any host whose printed engine differs from the one a quoted figure names; or
+a candidate failing the M5 suite outside the documented tolerance, which means it is not adopted and the measurement
+is recorded instead.
+
+## F-034 — The engine that runs here is FFTW; the engine a release binary finds is the fallback
+
+**Status:** Finding, 2026-11-24, measured. It removes the premise from three planned optimisations, so it is on
+record before any of them is attempted.
+
+**What runs here.** `LD_DEBUG=libs tools/CpuBaseline` prints `find library=libfftw3f.so` →
+`/lib/aarch64-linux-gnu/libfftw3f.so` → `calling init`, then `transform: juce::dsp::FFT, measured forward
+gain=1.000 inverse gain=1.000`. **FFTW is the engine behind every figure produced in this container**, F-007's
+Ubuntu column included, and has been since the define landed — silently, because the gain cannot tell the engines
+apart (D-006) and `PrepareFootprint`'s host line names no engine at all.
+
+**Why a release binary will not get it.** JUCE opens the **unversioned** soname — `libfftw3f.dylib` / `.dll` /
+`.so` (`juce/modules/juce_dsp/frequency/juce_FFT.cpp:619-623`). The unversioned name is a development-package
+artefact; a runtime-only host carries `libfftw3f.so.3`. There the `dlopen` fails, nothing is diagnosed (D-006), and
+the engine falls to `FFTFallback` at priority −1, whose real-input path fills `{d[i], 0}` and runs a **full complex
+transform of size F** rather than a real one. The grain engine does two forwards per hop per channel, so the miss
+costs roughly the whole analysis side — and costs it precisely for users who never installed a development package.
+Engine priorities as compiled: fallback −1, shared FFTW 3, AppleFFT 5, IntelFFT 8, IPP 9, so on macOS vDSP outranks
+a shared FFTW whatever the define says.
+
+**FFTW is also asked to work unaligned.** `FFTWImpl` plans with `unaligned | estimate`
+(`juce_FFT.cpp:665-669`), so FFTW is told nothing about buffer alignment and no alignment work on our side of the
+JUCE wrapper can reach its aligned SIMD paths. Aligned planning needs a backend called directly — D-040 step 2, not
+a flag. Plan creation takes a `ScopedLock` on a shared critical section (`:660`, and again on teardown at `:674`),
+so separate instances preparing concurrently serialise: a reason the plan step stays in `prepareToPlay`, and a fact
+for any threaded-rebuild proposal.
+
+**What this spends.** §4.3's "two real signals per one complex FFT (pack A and B as real/imag)" has **no headroom**
+under any engine with a native real transform — FFTW's `r2c`/`c2r`, vDSP's real-split, IPP — because such an engine
+already runs the size-F/2 complex transform internally; the packed form costs the same and adds a separation pass
+plus a complex inverse. It pays only on the fallback, which is the engine D-040 exists to remove. The bullet is
+parked on this reason rather than attempted.
+
+## D-045 — Mode 2's roles: the sidechain snapshot is the IR, A streams. No selector, no symmetrized variant
+
+**Status:** Accepted (M6 planning, 2026-11-25); the roles were settled by the implementation, not by this entry.
+
+**Decision:** In mode 2, **the IR is a windowed, L2-normalised snapshot of the sidechain input** and the main input
+streams through the convolution — the same asymmetry mode 1 has, one sound modulating the other. The kernel is
+captured from a **finite** window (`L_ir`), so it needs no tail truncation at all: the kernel ends where the window
+ends, and no decay envelope is applied — the optional envelope the brief's conditioning row offered is M11 `06`'s, on
+mode 1's grain. A **freeze** hold stops captures and keeps the last kernel. No direction parameter exists, and the
+symmetrized variant (kernel from the main input, output fed by the sidechain) is **struck and parked in M8**,
+together with the null test that brief's acceptance list carried for it.
+
+**Figures:** none yet — a roles ruling. `L_ir`'s set is `{4096, 8192, 16384, 32768, 65536, 98304}` at 48 kHz, default
+16384 (~0.34 s), with 98304 the top the memory arithmetic allows.
+
+**Consequences taken:**
+- The question the brief left open is closed by code, not by choice: `GrainHistory::newGrain()` returns a
+  `ConstAudioBlock` borrowed from the ring and the kernel slot is a `ConstAudioBlock`, and `grain::convolvePair` is
+  **not** commutative — `GrainConvolutionEngine.cpp:106-108` normalises the kernel by its energy while nothing
+  normalises the span, and a whole grain is copied into the kernel while the span contributes only the overlap half
+  (`GrainEngine.hpp:74-76`, `GrainConvolutionEngine.cpp:82-88`). The implementation had already picked A as the stream.
+- Mode 2 has no `chA × chB` fan-out and no consolidation matrix: one shared IR means **N** convolutions, not
+  `N × chB`, so there is no per-channel kernel count to size memory or cost against.
+- No new capture path is needed: `grain::RingSpan` already borrows `spanStart → spanStart + L` from a ring of
+  `2 × L_ir`, which is exactly a capture. `grain::GrainHistory` itself is **not** reusable — it sizes its FFT on
+  `sizeF >= 2L-1` and documents never retaining more than `L` (`GrainHistory.hpp:14-16, :24-27`), which `F = 2P`
+  makes impossible.
+- The symmetric variant and the null test written for it leave the milestone. The leg could not have failed — a sum
+  over both directions is commutative by construction — and the sound-design question it stood for stays open in M8.
+
+**Revisit when:** M8 takes the symmetric variant (it then owes the kernel-side normalisation F-013 left un-answered),
+or the user asks for a per-channel IR, which costs `N ×` the kernel memory and needs an `irLength × chB` parameter
+grid.
+
+## D-046 — Mode 2's convolver is custom, on the `IFft` seam; no third-party convolver
+
+**Status:** Accepted (M6 planning, 2026-11-25); **the screening closed 2026-11-25** —
+`docs/research/convolver-evaluation.md`, none adopted. A candidate must still fail on measured numbers before a
+library is proposed.
+
+**Decision:** Write the uniform partitioned convolver in this repository, as a new JUCE-light library at
+`fft::IFft`, and **convert the milestone's evaluation spike from a build-and-measure trial into a read-only
+screening**: bounded, written before the
+first engine line, and closed by this entry rather than by a measured table. The screening ran on 2026-11-25 and is
+written up in `docs/research/convolver-evaluation.md` — four candidates (chowdsp, HiFi-LoFi `FFTConvolver`,
+`juce::dsp::Convolution`, WDL `convoengine`) against `01` §0 A's eight requirements, each claim carrying a file:line
+at a pinned commit. **None adopted**; the overview's candidate row is corrected to **"none adopted"** in the same
+change.
+
+**Figures:** none measured. The two columns the spike was to *measure* — CPU per kernel update, and CPU at the
+baseline configurations — are not obtainable for a candidate that is not integrated, and the only thing integrable
+before the choice is made is the custom convolver the screening exists to dismiss. They belong to the engine's own
+cost record: `04` and `09`.
+
+**Screening result (2026-11-25).** All four rejected, each on a requirement the evaluation document names — never on
+the cost of taking a dependency. The shared finding outweighs any single rejection: **three of the five pinned
+artifacts derive their partition from the caller's block and use `F = 4P` whenever that block is ≤ 128**
+(`chowdsp_ConvolutionEngine.cpp:8-9`, `chowdsp_convolution.cpp:45-49`, `juce_Convolution.cpp:161-165` with
+`:795-797`) because they descend from one JUCE implementation, so none can be configured to `D-047`'s `P = H`,
+`F = 2P` at the default hop. Kernel replacement is where the off-the-shelf options cost most: `FFTConvolver`
+reallocates because `init` is its only kernel entry (`FFTConvolver.cpp:85`, `:117`), WDL reallocates **and zeroes its
+history** because `SetImpulse` clears `m_proc_nch` (`convoengine.cpp:221-222`, `:163`, `:417-427`), and
+`juce::dsp::Convolution` rebuilds the whole engine on a thread it owns (`juce_Convolution.cpp:764`, `:785-800`,
+`:82`). The one candidate that clears allocation-free replacement *and* the shared-kernel-spectrum requirement
+(`chowdsp_convolution.h:223`) cannot express `D-049`'s single-delay-line crossfade, because its process state owns
+its input history (`:39-48`). What the custom engine takes from each candidate is tabulated in the evaluation
+document.
+
+**Consequences taken:**
+- No third-party dependency, so **the distribution question carried by D-006's Licence row and by `D-040` has no new
+  subject** and is answered "none adopted": nothing landed that could answer or worsen it, and no GPL/LGPL boundary
+  decision is owed. Every licence in the evaluation document is read from the pinned file with its commit and the date
+  checked, including the two that stay unresolved although neither candidate is adopted — the chowdsp module is GPLv3
+  with no permissive option (`LICENSE.md:5` sells one), and its transform dependency ships no licence file at its pin.
+- The real cost of custom was never FFT speed — `FftJuce`'s own measurement put the hand-written path at **3.63×**
+  over the oracle (`src/FftJuce/AGENTS.md`). It is the **kernel-change** machinery: two slots, the spread rebuild, the
+  crossfade and the latency honesty around them. The screening says the same thing from the other side: kernel
+  replacement is the requirement every candidate fails.
+- The screen is **not** deleted: a candidate that clears it still forces a `D` entry with its licence, and the
+  screening's allocation criterion applies to the candidate.
+- M6's only dependency stays Catch2.
+
+**Revisit when:** the engine's own measurement makes the case again — a candidate must then clear the screen **with
+measured numbers**, and lands with its licence in this log. The defeat condition is carried in the evaluation document
+too: `02` measured against M6 §5's contract and failing it, with the figure.
+
+## D-047 — `P = H`, `F = 2P`: mode 2's delay is `P`, its declared latency stays the hop, and there is nothing to reconcile
+
+**Status:** Accepted (M6 planning, 2026-11-25); `W = P` measured at the convolver seam by `02` and at the engine seam
+by `04`, the footprint measured at the engine by `04`, and the "nothing to reconcile" limb measured across a live mode
+switch by `06`. The flop cost below is arithmetic, not measurement.
+
+**Decision:** Partition size equals the hop, `F = 2P`, overlap-save, no input look-ahead. The physical wet delay is
+`W = P` — one hop, the same figure mode 1 declares — so `latencySamples()` is the hop in both modes and `R − W = 0`.
+`wetDelaySamples()` stays the honest physical figure and nothing papers over the difference.
+
+**Figures:** arithmetic under the model `M6-impl-plan/INDEX.md` §9.1 states (`F = 2P`, bins `B = F/2 + 1`, `K = L_ir/P`,
+`5·F·log₂F` flops per transform, 8 flops per complex MAC, 48 kHz, one channel). At the default `H = 128`,
+`L_ir = 16384`: `K = 128`, ≈ 0.153 MFlop per hop, 451 KiB of spectra plus history. The steady hop is governed by
+**`L_ir`** more than by the hop — the `K · B` multiply-accumulate is the term that grows with the window while the
+hop's own two transforms are fixed by `H` — which is why the set's length is a cost decision and `H` mostly is not.
+Against mode 1's shipped hop (≈ 3.44 MFlop by the same model) mode 2 runs between **1/65** and **1/4** across the set.
+
+`02` measured the two figures this entry asserts at the class seam (container, Release, `fft::JuceFft` with both
+gains 1.0). **`W = P` by index equality:** a delta filter answers at `n₀ + P`, a tap at the head of partition `k`
+answers at `n₀ + (k + 1)·P`, and no other sample exceeds `1e-5` — probed at both a hop-aligned and an off-grid input
+delta, since the aligned one alone cannot see convolution confused with correlation (`F-035`). **The footprint:** one channel set at the default
+configuration (`H = 128`, `K = 128`, `F = 256`) holds **387 KiB** of spectra — three stores of `K × (P + 1) × 2`
+floats — which with the `4 · L_ir` of snapshot history is exactly the 451 KiB the model above predicts. The one
+place the object differs from the model is the delay line's capacity, which rounds up to a power of two: zero cost
+at every power-of-two `K`, and at `K = 768` (top of the set) the ring holds 1024 rows, so the three stores measure
+2.52 MiB against the model's 2.27 MiB — 11 % on the largest configuration the gate allows.
+
+`04` measured the same two figures one seam up, on the engine that owns them (`LiveIrEngine`; container, Release,
+`fft::Dft` and `fft::JuceFft`). **`W = P` at the engine:** a delta in A against a stationary capture answers at
+`t + H` in the concatenated stream within `1e-5 · peak`, with the capture either constant (the only thing that can
+produce the window itself) or a hop-periodic carrier — stationary under the snapshot's slide and asymmetric, so a
+kernel applied in the wrong order lands nowhere near the rung (`F-035`'s probe rule applies at this seam too: the
+delta sits one sample off the hop grid). **`R` is what the shell declared:** over the six `L_ir` × four shipped hops ×
+`R ∈ {0, H/2, H}`, `wetDelaySamples()` is the hop and `latencySamples()` the configured figure, and the scheduler's
+delivered stream is byte-identical to the seam stream shifted by `R` — so the declaration moves the host's
+compensation and no sample of the engine's. Deleting the `wetDelaySamples()` override reddens that leg and nothing
+else in either binary, which is what makes the pair worth two members. **The footprint,** measured from the object
+rather than from §9.1's model, 1 / 2 processed channels at hop 128: `L_ir` 4096 → 146 KiB / 258 KiB, 16384 → **580 KiB
+/ 1.01 MiB**, 32768 → 1.13 MiB / 2.01 MiB, 98304 → **3.77 MiB / 6.79 MiB**. At the default configuration the model's
+451 KiB covers the convolver's three stores plus the `4 · L_ir` of snapshot history; what the measured figure adds is
+the `L_ir` capture the conditioner reads and its `L_ir` tap store — the two buffers `03` introduced after the model
+was written. That is a correction to §9.1's arithmetic, not a cost the convolver grew.
+
+`06` measured the "nothing to reconcile" limb one seam up again, in the product, where a switch is what tests it
+(container, Release, `mode: the declared latency is the hop in both engines and a switch restates it`): at every hop in
+`hopValues`, `getLatencySamples()` is the hop with mode 1 installed, the hop with mode 2 installed, and the hop across
+either direction of the switch. "Does not move" is then read as **re-stated**, not left alone: the figure is parked at
+0 before each switch and the switch's prepare overwrites it, while the control — an arrival the reconfigure guard
+declines — leaves the park in place. Skipping `setLatencySamples` on a mode switch reddens that leg and nothing else.
+The mode dial measures this entry's `EngineConfig` limb too: with each length 0 where its engine is not installed, the
+IR dial moving while the grain engine runs re-prepares nothing, and the same dial with the live-IR engine installed
+re-prepares every time. The trap the two fields close is `D-048`'s.
+
+**Consequences taken:**
+- The brief's latency row offered two policies — "report the max across modes and delay the shorter-latency mode, or
+  require a re-prepare on mode change" — and `P = H` removes the subject of both: the engines declare the same hop, so
+  the criterion becomes the exact pair `R = W = hop` and the shell leg asserts equality across a switch.
+- Nothing reconciles `R` with `W`; the figures are equal by construction. If a future configuration lets them differ,
+  the reconciliation comes back and it needs the host matrix (`docs/host-layout-matrix.md` row 5 is still empty).
+- The engine **owns** its input history: `Engine::prepare` takes no ring (D-029), so mode 2 allocates its own `2 × P`
+  per processed channel. The alternative — a shell ring sized by mode — would be the third mode-dependent thing in
+  the shell.
+- `EngineConfig` grows `irLength` (it is a prepared size, and the hop ceiling M11 `05` bounds the other one), and mode
+  2 prepares at `latencySamples = hop`.
+- `L` is not used by mode 2 but the key keeps it: a mode-1 value changing while mode 2 is active must not re-prepare,
+  which the mode field already prevents, and dropping `L` would re-introduce a value-keyed miss.
+- `P = H/m` (a partition smaller than the hop) is the only alternative considered and it is **refused** for this
+  milestone: it multiplies the transforms per hop to buy a smaller `F`, which is not what the cost shape needs.
+
+**Revisit when:** the host matrix is filled — a host that reports delay and behaves otherwise is the risk — or M7
+wants `F > 2P` for efficiency, which reopens this entry rather than being slipped into an optimisation.
+
+## D-048 — A mode change re-prepares. Both engines are never resident; the engine crossfade and the switch-click criterion are struck
+
+**Status:** Accepted (M6 planning, 2026-11-25), on the user's call that no use case needs a smooth blend between the
+two engines. The dropout this entry trades for the crossfade is measured per hop by `06`, and its figures are below.
+
+**Decision:** Switching mode routes through `reconfigureSafely()` like any other key change: the chain is rebuilt with
+**one** engine installed, both are never alive together, and `D-032`'s crossfade stays **inside** a mode — kernel to
+kernel in mode 2, grain to grain in mode 1 — never engine to engine. The dropout is **measured and recorded**, not
+hidden by a ramp.
+
+**Figures:** measured at the shell by `06` — container, Release, 0.3-amplitude white noise on both buses, one host
+callback per hop, the switch driven through the `AsyncUpdater` on a callback boundary, a 4096-sample window from the
+switch (or from the end of the render) against the same window of the same material with no switch:
+
+| H | direction | silent samples | longest silent run | peak \|step\| after the switch | the same window with no switch |
+|---|---|---|---|---|---|
+| 64 | grain → live IR | **64** | 64 | 0.346 | 0 silent, 0.924 |
+| 64 | live IR → grain | **64** | 64 | 0.708 | 0 silent, 0.346 |
+| 128 | grain → live IR | **128** | 128 | 0.346 | 0 silent, 1.124 |
+| 128 | live IR → grain | **128** | 128 | 1.355 | 0 silent, 0.346 |
+| 256 | grain → live IR | **256** | 256 | 0.351 | 0 silent, 0.900 |
+| 256 | live IR → grain | **256** | 256 | 1.650 | 0 silent, 0.351 |
+| 512 | grain → live IR | **512** | 512 | 0.349 | 0 silent, 0.847 |
+| 512 | live IR → grain | **512** | 512 | 1.854 | 0 silent, 1.115 |
+
+The dropout is **exactly one hop of silence, in both directions and at every hop** — the output ring's latency
+pre-fill, which is what a fresh prepare writes before the hop clock refills it — and the control window of the same
+material with no switch reads zero silent samples, so the figure is the re-prepare and not the probe. The largest
+sample-to-sample step after the switch runs 0.346–0.351 going into live IR and 0.708–1.854 going into grain, against
+0.346–1.124 for the engine that ends up running, steady, over the same window: the arriving engine opens on cold
+history and its step is up to **1.7×** the steady one at the top hop, which is a level jump and not an impulse. No leg
+gates these numbers; `09` collects them and M9 listens.
+
+**Consequences taken:**
+- `mode` and `irLength` are fields of `ReconfigureKey`, joining `sampleRate`, `hostBlock`, `channels`,
+  `sidechainChannels`, `outputChannels`, `hop`, `grainLength` — **nine**, compared by the defaulted `operator==`. The
+  bound is `sizeof <= sizeof(double) + 8 * sizeof(int)`, **40 bytes**, met exactly with no tail padding, and the doc
+  comment beside it names nine inputs; `06` moved both in the change that added the fields. Deleting the assert is not
+  the fix — it is what keeps the key a small value-copied thing.
+- Reusing `grainLength` to carry `irLength` and dodge the bound is the trap the two fields exist to close: a switch
+  from grain `8192` to IR `8192` would compare equal, `D-022 B`'s guard would skip the rebuild, and the grain engine
+  would keep running behind a dial that says live IR.
+- **Where the rebuild lives, and what carries the trap (both `06`):** the chain is built where the mode is known, so
+  `configureRings` calls `entangle::makeChain(factory, mode, Shipped)` on a mode change and replaces the
+  `HopScheduler` that borrows the chain with it — `makeShippedChain` remains the harness's view of the shipped shape,
+  and no other arrival rebuilds, so a hop move does not reset the safety stages. The two length fields plus the
+  "0 where that engine is not installed" convention are what actually close the trap: with `mode` dropped from the
+  key's comparison the shell still re-prepares on a grain `8192` → IR `8192` switch (the inactive length zeroes the
+  other slot) — `F-038` records what that makes of the field. `mode` stays — it is what makes the key state the engine
+  it was built for, and the two length fields alone would lose that the moment a configuration gave both a value.
+- A mode change re-sizes the rings, re-prepares and **re-opens the gate**, because the processed channel count can move
+  with the mode. The milestone's "no clicks or dropouts during mode switching" criterion and the brief's
+  engine-to-engine crossfade step are struck as written; the replacement criterion measures the dropout and asserts
+  the bounds.
+- **The preset trap:** an appended mode parameter is unread when a pre-mode preset loads, so the default **Grain**
+  must equal the positional preset (`EntangleProcessor.cpp:38`, the appended-not-inserted comment) and must be
+  asserted, or every old preset silently flips engine on load. `L_ir` takes the same rule, and the leg asserts both:
+  the state minus its two new children lands on grain and on the default length.
+- Two choice parameters are appended to the seven-parameter V1 layout: mode and IR length, both non-automatable, both
+  recorded in the state XML; format **V2** only if `D-034`'s open question lands that way.
+- Both are non-automatable choice parameters, so the switch lands on the message thread and the audio thread sees one
+  coherent mode through the existing `AsyncUpdater` route — no mid-block mode flip.
+- The brief's smooth *mode* transition is replaced by the kernel-to-kernel crossfade inside whichever engine is
+  installed. Nothing is flushed on a switch: the engine's history is a window on a stream that never stops, and the
+  engine that arrives prepares its own.
+
+**Revisit when:** a host proves unreliable across a latency change, or listening makes the dropout unacceptable. The
+fix then is a **gate-and-resume**, not the resident-engine variant, which costs both engines' memory and a shell that
+knows two engine types.
+
+## D-049 — IR refresh: periodic every 100 ms plus a freeze hold; the rebuild spread across hops; equal-power kernel crossfade on one delay line
+
+**Status:** Accepted (M6 planning, 2026-11-25). **The crossfade law was reversed on 2026-12-04 on `05`'s
+measurement:** the `ρ` this entry argued from was the wrong quantity, and with the cost of both corners shown the
+user chose equal-power.
+
+**Decision:** The kernel is recaptured **every `U` = 100 ms**, or when the freeze hold releases, or at `prepare`.
+Freeze is one **hold** control and the release **is** the capture, so there is no second capture button and no
+capture-on-transition special case. The capture feeds the idle **hop thread** through a one-slot handoff
+(single-producer message thread, single-consumer hop thread), the rebuild is **spread across hops** and never runs
+inside a `processHop` burst, and the kernel crossfade rides **one delay line** whose tap weights interpolate — two
+kernel slots, never two lines. The law is **equal-power**, `(√(1−u), √u)`, applied **unrenormalised**.
+
+**Figures — the spread.** `K = L_ir/H` forwards of `F = 2H` must fit a window of `⌊U·sr/1000/H⌋` hops, so the spread is
+**`r = ⌈K / ⌊U·sr/1000/H⌋⌉` forwards per hop — `H`-dependent**, not the planning formula's `⌈L_ir/(U·sr)⌉`: against a
+*fractional* window the `ceil` on `r` undershoots, the build lands after the next deadline is already due, and the
+filter never arrives. At 48 kHz and `U` = 100 ms the window is 75/37/18/9 hops at `H` = 64/128/256/512 and `r` at the
+top of the `L_ir` set is **21 at `H` 64 and 128, 22 at 256 and 512** — the planning figure was the `H = 64` row read
+as a constant. Cost stays about **+19 % to +27 %** of a hop across the set (§9.1's table); the extra forward at the
+top is inside that spread. **Unspread** it is the milestone's main risk: 1.31 MFlop at the default pair, arriving as
+one step worth **8.6 hops**, and 9.7 hops' worth at the top of the set.
+
+**Figures — the period.** A deadline that lands inside a fade is deferred, so the period the machine keeps is
+`p = max(window, buildHops + fadeHops − 1)`, not `U`: at 48 kHz with the shipped 50 ms fade that is **101–111 hops
+(135–148 ms)** at `H = 64` and 12–13 hops at 512. **The dial is a deadline, not a period**, and the gap is the fade.
+
+**Figures — the law.** Two unit-L2 kernels (`03` normalises both) of **tap-index** correlation `ρ` blend to energy
+`α² + β² + 2αβρ`, so the mid-fade deviation is a function of `ρ` alone. The planning premise was that `ρ` follows the
+overlap of the two capture windows, which put the shipped default (`L_ir = 16384`, `U` = 100 ms, 70 % overlap) near
+`ρ ≈ 1`. It does not: consecutive captures share samples at a **non-zero index offset** — the deadline spacing — and a
+broadband stream is uncorrelated at any non-zero offset. Measured (`05` C3): **`ρ = −0.0121`** at the shipped pair,
+`|ρ| ≤ 0.03` across the whole printed table for material that keeps changing, while a hop-periodic carrier gives
+**`ρ = +1.0000`** at every `U`.
+
+| Mid-fade | `ρ ≈ 0` — a sidechain that keeps changing | `ρ = +1` — a sidechain that repeats |
+|---|---|---|
+| linear `(1−u, u)` | **−3.0 dB**, on every fade | 0.0 dB |
+| equal-power `(√(1−u), √u)` | **0.0 dB** | **+3.01 dB** |
+
+Equal-power is flat where the product spends its time and pays +3 dB where the sidechain repeats itself; linear is
+the mirror image. No convex pair is flat at both corners and `ρ` is not knowable ahead of the material, so the choice
+is which corner to pay, and the user took the flat-when-changing one. Measured on the engine at the shipped default
+pair: **−0.22 dB** over 8 runs (run-to-run σ 0.83 dB) and **+0.03 dB** on the platform transform over 16 runs
+(σ 0.56 dB), against **−0.05 dB** predicted from the pair the engine itself reports.
+
+**Consequences taken:**
+- The crossfade is **~50 ms**: **38 hops at `H` = 64, 5 at `H` = 512** — the fade rounds *up*, because the hop that
+  lands past the requested length is the one that assigns `w = 1`. It is the coarsest crossfade in the product, which
+  is why `05`'s continuity criterion is an ordering against a hard swap and not a claim of smoothness.
+- **No renormalisation during the fade** — and not for the reason planning gave. Dividing the pair by `α + β` is not
+  flat at both corners: it lands at **−2.97 dB**, the same dip as linear, because at `ρ ≈ 0` the energy is `α² + β²`.
+  Only a divisor of `√(α² + β² + 2αβρ)` would hold 0 dB, and that is a gain driven by the correlation the criterion
+  measures; the level stage downstream is built to answer the level, not to have it hidden. `05`'s arm 10 measures
+  the difference.
+- **One delay line, two weights**: the filter is per bin `weight0·slot0 + weight1·slot1`, so any law is one filter and
+  the mix identity `y = α·(a∗h₀) + β·(a∗h₁)` holds to float rounding — `05` C1 pins it at **1e-6 absolute**. There are
+  no two output streams whose relative phase could disagree.
+- **The flip is an index exchange,** not a `K × (P+1)` memcpy: the hop that applies `(0, 1)` runs against the old
+  numbering, then the slots exchange.
+- Spread rebuild is **required**, not an optimisation. Its one hazard is a kernel that is a mix of two captures while
+  half-rebuilt — hence two slots, and a fade that starts only when a slot is complete (`05`'s arm 8 reddens a machine
+  that fades a partial set in).
+- **Because `r` keeps every build inside the window that asked for it, supersede is reachable only through the
+  freeze** — a deadline can only overtake a build that a hold deferred. `supersededBuildCount()` says it happened, and
+  the interrupted-build leg is built with a freeze and a release.
+- The freeze control is **not** a bypass: a frozen kernel keeps convolving a live stream. That is what makes it a
+  hold, and what the sheet's single word for it has to say.
+- The law stays **reversible by this entry rather than by a code comment**: `applyWeights` is one function and the
+  legs pin the weight pairs and the gate corners, so a law change reddens the tests instead of agreeing with itself.
+
+**Revisit when:** M9's listening says the +3 dB bump on a repeating sidechain is the corner the product cannot pay —
+the reversal is then one line and two pinned tables; or `U` needs to be a control, which is a new parameter, a name,
+a preset field and M11's word gate.
+
+## F-035 — A delta on the hop boundary is a fixed point of the mod-`F` reversal, so the latency leg cannot see a conjugate
+
+**Status:** Finding, 2026-11-28, from M6 `02`'s arm 1 coming back green on the leg that was written to catch it.
+Container, Release, `fft::Dft` and `fft::JuceFft`.
+
+**The finding.** Mode 2's delay anchor is a delta input against a delta kernel answering at `n₀ + P`. With `n₀ = H`
+it passes with a conjugate in the spectral product, so the leg that pins the latency cannot see convolution confused
+with correlation. `F = 2P` makes the reversal a conjugate performs `i → −i mod F`, whose fixed points are `0` and `P`;
+a delta starting on a hop boundary sits in the frame at in-frame position `P`, or `0` the hop later, so shifting by
+`+j` and by `−j` land on the same emitted sample. No kernel tap rescues it — the blind spot is the **input's**
+alignment, not the filter's, and every tap position passed.
+
+**The rule.** A latency leg puts its event off the grid. `expectDeltaAnswersInBothDirections`
+(`src/Convolve/tests/ConvolveChecks.hpp`) now runs every tap at both `n₀ = H` and `n₀ = H + 1`, and arm 1 reddens it
+on 99 of that case's 330 assertions: `want = 129`, the answer found at `255`. The shape is `F-032`'s — a probe placed
+where the defect is symmetric cannot fail, and it is the probe's position rather than its count that decides.
+
+## F-036 — A gate that builds one target and then runs `ctest` never rebuilds the libraries in between
+
+**Status:** Finding, 2026-11-30, from M6 `04`'s first full rebuild turning four `MixEngineTests` legs red. Container,
+`/ct/build/release`. The red is **accepted**: on 2026-12-02 the user confirmed `latencySamples()` returning `0` is his
+own manual change and is to be kept, with the declared-latency/wet-delay de-sync something he does not want resolved at
+this time. Nothing in this entry is about that choice — it is about the gate that did not see the change for two days —
+and none of it authorises restoring the forwarding line.
+
+**The finding.** AGENTS §11's bar is narrow target → `vstplug_VST3` → the tests that exist. `ctest` does not build, and
+`vstplug_VST3` links the plugin rather than the other libraries' test binaries, so nothing in that sequence recompiles
+a library the item did not touch. An edit dated 2026-11-28 sat in `src/Engine/MixEngine.cpp` — `latencySamples()`
+returning `0` with the forwarding line commented out — through two items' worth of quoted "quick set green", because
+every run in between either built a narrow target or ran binaries Ninja had never been asked to rebuild. `04`'s
+`cmake --build "$R"` was the first build to compile it: four legs red, each on the same expansion — `0 == 96`, the
+configured `R` of 96 samples that the stub swallows (`MixEngineTests.cpp:690` and `707`, `1512`, `1794`, `1956`) —
+380 of 384 passing, and none of it to do with the item whose gate reported it.
+
+**The rule.** Quote a quick-set figure only after `cmake --build "$R" -j4`, with the build's exit status beside it.
+This is `plan-test-validation`'s stale-binary trap one level up: there the binary was stale because a build failed,
+here because no build was ever asked, and both print green over somebody else's red. An item's own narrow target is
+still the right way to iterate — the requirement is on the claim, not on the edit loop.
+
+## F-037 — A wrapped read cannot distinguish "below zero is silence" from "the ring starts zeroed"
+
+**Status:** Finding, 2026-11-30, from M6 `04`'s arm 6 coming back green where it was written to redden C7. Container,
+Release, `fft::Dft` and `fft::JuceFft`.
+
+**The finding.** `SnapshotHistory::read` promises absolute indices below zero read as silence, implementing it by
+zeroing `unavailable` leading samples and copying the rest out of the ring. Arm 6 deleted the rule — copy the whole
+`L_ir` from the masked ring as though it were infinitely old — and nothing reddened, in either backend, at any
+`L_ir`. Nothing can: `prepare` and `reset` zero the ring, and a wrapped read reaches only slots `push` has not written
+yet (with `capacity = powerOfTwoAtLeast(L_ir) ≥ L_ir`, the aliased run starts at `capacity − (L_ir − written) ≥
+written`), which are exactly the zeros the rule promises. The rule and the zero-initialisation are **one** property
+observed from outside: *the ring's unwritten region is silent*.
+
+**The rule.** Do not credit `the first hops are not special` with testing the silence rule; its subject is that a cold
+engine's first block falls out of the same arithmetic as the steady state. The witness for silence-below-zero is
+`03`'s `reads silence below zero` leg together with the zeroing it leans on, and the pair is what a future change has
+to preserve: reuse ring storage without zeroing it and arm 6 becomes live, mutant and rule diverging at the first cold
+capture. The same shape as `04` arm 4b — kernel slots left standing at `reset`, equivalent only while the rebuild is
+whole-kernel every hop. An implementation invariant that neighbouring code already enforces is invisible to mutation
+testing, so it belongs in the contract text where the next item can break it on purpose.
+
+## F-038 — With the inactive length zeroed, the shell cannot see a `mode` field missing from the re-prepare key
+
+**Status:** Finding, 2026-12-02, from M6 `06`'s arm 1 coming back green at the shell where it was written to redden
+criterion 4. Container, Release.
+
+**The finding.** `ReconfigureKey` compares `mode` beside `grainLength` and `irLength`. Deleting `mode` from the
+comparison reddened the key's own legs (2 of the 16 in `-R reconfigure`) and nothing in `mode:` — not the
+grain `8192` → IR `8192` trap, not the prepare counters. `D-047`'s convention writes 0 into the length the installed
+engine does not use, so every mode switch changes the *other* field and the guard re-prepares on the two lengths alone.
+From the shell, `mode` and the zero convention are one property: *a switch changes what the key holds*.
+
+**The rule.** The witness for the `mode` field is `reconfigure: mode alone forces a re-prepare` and nothing else; do not
+credit the trap leg with weighing it — its subject is that the two lengths are separate fields. The field stays because
+the convention does not make it redundant, only unobservable at this seam: give one configuration a non-zero value in
+both slots, or let an engine accept either length, and the mutant is live. Same shape as `F-037` and `04`'s arm 4b — an
+invariant a neighbouring rule already enforces is invisible to mutation at that seam, so it needs the seam where it is
+the only thing that moves.
+
+## F-039 — A capture taken before the history holds `L_ir` puts all its energy at long tap indices, so the wet output is exactly silent until the run has fed `L_ir` samples
+
+**Status:** Finding, 2026-12-04, from M6 `05`'s ordering leg scoring `0.0` against `0.0` at `L_ir = 16384` and `32768`,
+hop 64 — a tie between the two arms it was written to separate. Container, Release, both transforms.
+
+**The finding.** `SnapshotHistory::read` writes the last `L_ir` samples oldest-first with indices below zero reading as
+silence, so a capture taken `n` hops after `prepare` holds nothing but the newest `nH` samples: its taps are zero up to
+`L_ir − nH` and real from there. Tap index *is* delay, so that energy sits in the newest kernel partitions, which pair
+with input blocks from `L_ir − nH … L_ir` samples in the past — pre-start zeros. The output is then **exactly** zero,
+not small and not windowed, until the run has fed `~L_ir` samples, and any click or level metric over a shorter run
+scores a silence against a silence. The engine is correct throughout: the lengths whose drive cleared `K` hops scored
+normally, and the same length at a hop where the drive did not was the one that read `0.0`.
+
+**The rule.** A leg that scores the wet output warms up past the first whole-length capture
+(`firstFullCaptureHop(L_ir, hop, period)`) and scores only the stretch where the arms can differ. Both halves matter:
+a score window that starts at hop 0 is dominated instead by the first sample out of silence, a step both arms share —
+`L_ir = 65536` scored 0.07517117 against itself until the window was cut at the warm-up hop, and reads 0.72 after it.
+`05` records both in `tests/IrUpdateChecks.hpp` and in `src/LiveIr/AGENTS.md`; `07`'s ordering legs inherit them.
+

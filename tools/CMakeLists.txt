@@ -45,11 +45,12 @@ if(BUILD_TESTING)
     add_test(NAME OfflineRender COMMAND OfflineRender)
 endif()
 
-# The M2 §6.7 CPU baseline. Plain executable rather than juce_add_console_app: it needs the
-# transform, not the plugin shell. Deliberately not registered with CTest — wall-clock numbers on a
-# shared machine are a measurement to record for M7, not a pass/fail signal.
+# The per-callback cost instrument (M2 §6.7, M7 01): plain executable rather than juce_add_console_app,
+# because it needs the transform and the engines, not the plugin shell. Deliberately not registered with
+# CTest — wall-clock numbers on a shared machine are a measurement to record, not a pass/fail signal.
+# LiveIr is D-041's mode-2 axis: both engines are bound, so both are measured.
 add_executable(CpuBaseline CpuBaseline.cpp)
-target_link_libraries(CpuBaseline PRIVATE Grain Engine Fft FftJuce)
+target_link_libraries(CpuBaseline PRIVATE Grain Engine Fft FftJuce LiveIr)
 
 # The M4 item-04 prepare-time footprint instrument: it counts live bytes through a replaced global
 # operator new, so it cannot join OfflineRender (which must stay free of that hook) or any of the Engine

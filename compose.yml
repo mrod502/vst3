@@ -9,8 +9,9 @@ networks:
 
 volumes:
   home:
-    # Holds /home/dev, so the container's writable copy of ~/.qwen, its usage logs and
-    # chat state persist here. No host file outside this repo is written by the container.
+    # Holds /home/dev, so the container's writable copies of ~/.qwen and ~/.pi, their
+    # usage logs and chat/session state persist here. No host file outside this repo is
+    # written by the container.
     name: vst3-home
   build:
     # Every container build tree, mounted at /ct/build and named by BUILD_ROOT below. A named
@@ -74,6 +75,10 @@ services:
       # restart the container, or force it with:
       #   docker compose exec vst3-dev cp -R /opt/qwen-seed/. /home/dev/.qwen/
       - ${HOME}/.qwen:/opt/qwen-seed:ro
+      # Host Pi config (~/.pi/agent: credentials, settings, extensions, sessions) gets
+      # the same seed pattern: read-only here, copied on create into the writable ~/.pi
+      # on the home volume by the entrypoint.
+      - ${HOME}/.pi:/opt/pi-seed:ro
       # /tmp is the vst3-tmp tmpfs volume rather than the `type: tmpfs` short form,
       # because that form only accepts size/mode and gives noexec, which fails any
       # build probe that runs a freshly compiled binary out of TMPDIR.

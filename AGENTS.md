@@ -111,9 +111,11 @@ Read the package doc before working in that directory.
 | `docs/decisions.md` | every decision (D-xxx) and finding (F-xxx) that constrains future work |
 | `docs/host-layout-matrix.md` | host-behaviour rows to be filled from a real DAW |
 | `README.md` | human-facing product page |
+| `DOCKER_SETUP.md` | the dev container: how the host Pi config is seeded in, and the mounts/limits a replica needs |
 
 `plan/` (roadmap) and `design/` (mockups) are gitignored and out of this index — open them only when
-asked. `.qwen/skills/` holds the on-demand references indexed in §10.
+asked. `.agents/skills/` holds the on-demand references indexed in §10; `.qwen/skills/` is the retained
+legacy copy — edit `.agents/skills/` only.
 
 ## 4. Repository layout
 
@@ -253,8 +255,11 @@ the tree root §11 defines.
   Catch2 per program.
 * **A case name is the only filter here, and a filter matching nothing exits 0.** Never select by target
   name; quote the pass count with the exit status. Run sets: quick `ctest --test-dir
-  $(BUILD_ROOT)/<config> -E "OfflineRender|cross product long"`, long `OfflineRender` plus
-  `"cross product long: "`.
+  $(BUILD_ROOT)/<config> -E "OfflineRender|long:"`, long `ctest --test-dir $(BUILD_ROOT)/<config> -R
+  "OfflineRender|long:"`. The `:` is load-bearing — it matches the marker at the end of a long prefix
+  (`"cross product long: "`, `"live ir long: "`) and not the word *long* inside a case name, which is what
+  makes one rule (*anything a later item marks long by prefix*) select every long arm. `ShellTests`'
+  `"harness: "` command-identity case is the leg that holds the two patterns to it.
 * **A behaviour change ships with a test**, or with a written reason it cannot be tested. "Awkward" is
   not that reason; "needs a host clock" usually is.
 * **Tests are plain console programs** — drive DSP classes directly with synthetic buffers, never
@@ -268,7 +273,7 @@ the tree root §11 defines.
   One replaced `operator new` per program.
 * **Never test vendored code.** Nothing under `juce/`.
 
-## 10. On-demand skills — `.qwen/skills/`
+## 10. On-demand skills — `.agents/skills/`
 
 Load the matching skill **before** writing or changing code in that area, not after the first compile
 error.

@@ -5,11 +5,11 @@ Harnesses, test programs and measurement instruments. Nothing here ships.
 | Target | Kind | What it is |
 |---|---|---|
 | `EntangleHarnessCore` | static lib, JUCE-light | `Stream`, the sample-rate/block/tolerance constants, the three `Shape`s, 11 seeded generators, the block-plan helpers, the eight metrics |
-| `EntangleHarnessShell` | static lib, links `vstplug` | the `BusSetup` layouts, the drivers, the render routes, the three expectations with their optional `FailDump`, `writeWav`, `ReportLogFilter`, **the one accepted-layout table** (`acceptedLayouts()` plus the comparison helpers) and **the one parameter-order table** (`shippedParameterOrder()`, §5.22 C6 and the `mode:` positional leg both weigh it — two copies of a file format is the bug the lift exists to prevent) |
+| `EntangleHarnessShell` | static lib, links `vstplug`; three TUs | the `BusSetup` layouts, the drivers, the render routes, the three expectations with their optional `FailDump`, `writeWav`, `ReportLogFilter`, **the one accepted-layout table** (`acceptedLayouts()` plus the comparison helpers) and **the one parameter-order table** (`shippedParameterOrder()`, §5.22 C6 and the `mode:` positional leg both weigh it — two copies of a file format is the bug the lift exists to prevent). `HarnessShell.cpp` holds the layouts and the drivers, `HarnessShellReference.cpp` the routes that build a chain with no shell in it, `HarnessShellMatrix.cpp` the layout table and the cell models — a subject split under the 500-line rule, not a second copy of anything |
 | `EntangleAllocWatch` | INTERFACE | `AllocWatch.hpp` + `entangle_enable_alloc_watch(<target>)`, which appends the one `AllocWatchShim.cpp` to one binary |
 | `OfflineRender` | console app, in CTest | renders through the plugin's shared code and prints a numbered section log — one CTest case, not a suite |
-| `ShellTests` | Catch2, in CTest | `"harness: "` cases — shell identity, block-plan invariance, the dry path delayed by `R`, generator reproducibility, the failure dump, the tripwire controls |
-| `CrossProductTests` | Catch2, in CTest | the accepted-layout × callback-plan matrix; the quick arm at H = 512 / `L` = 1024 and the long arm carrying the `"cross product long: "` prefix at the shipped H = 128 / `L` = 8192 |
+| `ShellTests` | Catch2, in CTest | `"harness: "` cases — shell identity, block-plan invariance, the dry path delayed by `R`, generator reproducibility, the failure dump, the tripwire controls, the two run-set patterns' identity; plus `"live ir: "`/`"live ir long: "` — a delta in A through the shell landing on the tap a delta in B wrote, at the dial's shortest `L_ir` and at the shipped pair |
+| `CrossProductTests` | Catch2, in CTest | the accepted-layout × callback-plan matrix, run over **both modes** — the mode rides on `MatrixCell`, not on a second table; the quick arm at H = 512 / `L` = 1024 (mode 1) and H = 512 / `L_ir` = 4096 (mode 2), the long arms carrying the `"cross product long: "` prefix at the shipped H = 128 / `L` = 8192 and H = 128 / `L_ir` = 16384 |
 | `ModeTests` | Catch2, in CTest | `"mode: "` cases — the engine axis as a host meets it: the mode and IR-length dials, the re-prepare they defer (flushed with `handleUpdateNowIfNeeded`, never a wait), the latency a switch must not move, the dry endpoint under the live-IR engine, the parameter positions a saved preset addresses and their by-id round trip, and the dropout table D-048 owes |
 | `UiProbe` | Catch2, in CTest | `"ui: probe: "` — the kit's and the display panels' pixels, sampled from an offscreen `paintEntireComponent` |
 | `UiAllocTests` | Catch2, in CTest | `"ui: alloc: "` — allocations inside one paint, as equalities against the same drawing without the kit |
@@ -33,11 +33,20 @@ Harnesses, test programs and measurement instruments. Nothing here ships.
 - **A second instrument for a second reader goes in `tools/harness/` as a header.** `FontNameTable.hpp`
   reads a face's `name`, `head`, `hhea` and `cmap` tables out of raw bytes, so a leg can weigh what JUCE
   reports (and which glyphs it thinks exist) against what the file says; header-only means it rides the
-  harness include path with no archive to update.
+  harness include path with no archive to update. `LiveIrSchedule.hpp` is the same shape for mode 2: the
+  kernel-update machine's `window`/`r`/`buildHops`/`period`/fade weights, restated from `src/LiveIr`'s
+  documented rules so a shell-side leg can *predict* where a kernel is heard instead of asking the engine
+  where it was (`F-017`). The seam's own restatement for the legs that can reach the engine stays in
+  `src/LiveIr/tests/IrUpdateChecks.hpp`.
 - **A filtered run that matched nothing exits 0.** Filter on case-name prefixes, never target names:
   `ctest -R OfflineRender` and `ctest -R ShellTests` select zero tests and pass. The two run sets are
-  quick = `ctest --test-dir build/<config> -E "OfflineRender|cross product long"` and long =
-  `OfflineRender` plus `"cross product long: "`.
+  quick = `ctest --test-dir build/<config> -E "OfflineRender|long:"` and long = `ctest --test-dir
+  build/<config> -R "OfflineRender|long:"`. The `:` matches the marker at the end of a long prefix
+  (`"cross product long: "`, `"live ir long: "`) and not the word *long* inside a quick case, so one rule
+  — anything an item marks long by prefix — selects every long arm and nothing else. The naming consequence is
+  binding: a long arm is `"<prefix> long: "` and the bare word *long* appears nowhere else in a case name, because a
+  pattern that cannot tell a marker from prose will drop the case (F-040). The two patterns partition the registry —
+  `ctest -N` gives registered = quick + long — so a run-set change is checked by that arithmetic, not by review.
 - **Artefact paths follow the target kind.** `OfflineRender` and `PrepareFootprint` are
   `juce_add_console_app`, so they land in `tools/<Target>_artefacts/Release/<Target>`; `CpuBaseline` is
   `build/<config>/tools/CpuBaseline` and `ShellTests` `build/<config>/tools/harness/tests/ShellTests`.
@@ -50,7 +59,8 @@ Harnesses, test programs and measurement instruments. Nothing here ships.
 R="${BUILD_ROOT:-build}/release"
 cmake --build "$R" --target OfflineRender ShellTests CrossProductTests ModeTests -j4
 ctest --test-dir "$R" -R OfflineRender --output-on-failure
-ctest --test-dir "$R" -E "OfflineRender|cross product long" --output-on-failure
+ctest --test-dir "$R" -E "OfflineRender|long:" --output-on-failure
+ctest --test-dir "$R" -R "OfflineRender|long:" --output-on-failure
 "$R/tools/PrepareFootprint_artefacts/Release/PrepareFootprint"
 ```
 

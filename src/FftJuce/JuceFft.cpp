@@ -8,6 +8,10 @@
 #include <cstddef>
 #include <vector>
 
+#if ! JUCE_WINDOWS
+#include <dlfcn.h>
+#endif
+
 namespace fft
 {
 namespace
@@ -19,6 +23,71 @@ int orderFor(int sizeF) noexcept
         ++order;
     return order;
 }
+
+#if ! defined(__APPLE__) && ! defined(__unix__)
+/** The probe needs `dl*`; a Windows build reports unknown rather than guessing (M7 `01` §0 B). */
+JuceFft::Identity probeEngine() noexcept
+{
+    return {"unknown", "", "no identity probe on this platform", ""};
+}
+#else
+#if defined(__APPLE__)
+constexpr const char* fftwSoname = "libfftw3f.dylib";
+#else
+constexpr const char* fftwSoname = "libfftw3f.so";
+#endif
+
+/* The soname JUCE opens (`juce_FFT.cpp`'s FFTWImpl::create) and the symbol it insists on resolving.
+   JUCE requires all seven of its FFTW symbols before an instance is created, so one resolving from
+   the object JUCE opened is proof the instance was created — and the priority order below is
+   JUCE's (static FFTW 10, IPP 9, MKL 9, vDSP 5, shared FFTW 3, built-in fallback -1), so the first
+   candidate that resolves is the engine that was selected. `dlsym(RTLD_DEFAULT)` alone is not
+   enough: JUCE opens the library `RTLD_LOCAL | RTLD_NOW` (`juce_SharedCode_posix.h`), so its symbols
+   are invisible to a default-scope lookup and the object has to be found by name. */
+struct Candidate
+{
+    const char* name;
+    const char* soname;
+    const char* symbol;
+};
+
+constexpr Candidate candidates[] {
+    {"Intel IPP", nullptr, "ippsFFTFwd_RToPack_32f"},
+    {"Intel MKL", nullptr, "DftiCreateDescriptor"},
+    {"vDSP", nullptr, "vDSP_fft_zrip"},
+    {"FFTW", fftwSoname, "fftwf_execute_dft_r2c"},
+};
+
+JuceFft::Identity probeEngine() noexcept
+{
+#if JUCE_DSP_USE_STATIC_FFTW
+    if (dlsym(RTLD_DEFAULT, "fftwf_execute_dft_r2c") != nullptr)
+        return {"FFTW (static)", "fftwf_execute_dft_r2c",
+                "JUCE_DSP_USE_STATIC_FFTW, symbol in the process", ""};
+#endif
+    const Candidate* loadedButUnresolved = nullptr;
+    for (const auto& candidate : candidates)
+    {
+        if (dlsym(RTLD_DEFAULT, candidate.symbol) != nullptr)
+            return {candidate.name, candidate.symbol, "dlsym(RTLD_DEFAULT)", ""};
+        if (candidate.soname == nullptr)
+            continue;
+        void* const handle = dlopen(candidate.soname, RTLD_NOLOAD | RTLD_NOW);
+        if (handle == nullptr)
+            continue;
+        const bool resolved = dlsym(handle, candidate.symbol) != nullptr;
+        dlclose(handle);
+        if (resolved)
+            return {candidate.name, candidate.symbol, "dlopen(RTLD_NOLOAD) then dlsym",
+                    candidate.soname};
+        loadedButUnresolved = &candidate;
+    }
+    if (loadedButUnresolved != nullptr)
+        return {"JUCE fallback", loadedButUnresolved->symbol,
+                "object loaded, symbol unresolved", loadedButUnresolved->soname};
+    return {"JUCE fallback", "", "no candidate symbol resolved", ""};
+}
+#endif
 }
 
 struct JuceFft::Impl
@@ -52,6 +121,10 @@ struct JuceFft::Impl
 
         forwardScale = 1.0f / measuredForward;
         inverseScale = 1.0f / measuredInverse;
+
+        // After the transform exists: the engine is chosen when JUCE builds it, so this is a probe
+        // of the process that has already done the work rather than one of what might answer.
+        identity = probeEngine();
     }
 
     void forward(const float* in, float* bins) const noexcept
@@ -89,6 +162,7 @@ struct JuceFft::Impl
     }
 
     int size;
+    JuceFft::Identity identity {"unknown", "", "not probed", ""};
     juce::dsp::FFT transform;
     mutable std::vector<float> scratch;
     float measuredForward = 1.0f;
@@ -113,6 +187,8 @@ void JuceFft::inverse(const float* bins, float* out) const noexcept
 {
     impl->inverse(bins, out);
 }
+
+JuceFft::Identity JuceFft::engineIdentity() const noexcept { return impl->identity; }
 
 float JuceFft::forwardGain() const noexcept { return impl->measuredForward; }
 

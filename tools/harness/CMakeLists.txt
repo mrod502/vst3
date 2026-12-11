@@ -13,7 +13,13 @@ target_include_directories(EntangleHarnessCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR
 # built without it (root CMakeLists.txt).
 target_link_libraries(EntangleHarnessCore PUBLIC Dsp PRIVATE EntangleAsserts)
 
-add_library(EntangleHarnessShell HarnessShell.cpp)
+# Three TUs of the harness's own, split by subject and by AGENTS §8's 500-line rule: HarnessShell.cpp holds the bus
+# setups and the parameter drivers, HarnessShellReference.cpp the render routes that build a chain with no shell in
+# it, HarnessShellMatrix.cpp the accepted-layout table and the cell models built from it.
+add_library(EntangleHarnessShell
+    HarnessShell.cpp
+    HarnessShellMatrix.cpp
+    HarnessShellReference.cpp)
 target_include_directories(EntangleHarnessShell PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/src/Entangle)
 

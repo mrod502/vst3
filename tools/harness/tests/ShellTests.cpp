@@ -15,12 +15,16 @@
 
 #include <AllocWatch.hpp>
 #include <HarnessShell.hpp>
+#include <LiveIrSchedule.hpp>
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <functional>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -29,20 +33,30 @@
 namespace
 {
 using harness::blocksSummingTo;
+using harness::channelIsExactSilence;
+using harness::compareChannel;
+using harness::compareStreams;
 using harness::configure;
+using harness::constantBlocks;
 using harness::constantStream;
 using harness::dcOffsetStream;
 using harness::expectDelayedBitExact;
 using harness::expectIdentical;
 using harness::FailDump;
+using harness::kDefault;
+using harness::kDeltaTolerance;
+using harness::kMatrixMix;
+using harness::kSampleRate;
 using harness::kStereoNoB;
 using harness::kStereoWithB;
 using harness::kTightest;
 using harness::makeProcessor;
 using harness::noiseStream;
+using harness::parkLevelStage;
 using harness::render;
 using harness::renderReference;
 using harness::Shape;
+using harness::shapedBySafetyStages;
 using harness::sineStream;
 using harness::speechLikeStream;
 using harness::squareStream;
@@ -382,6 +396,144 @@ TEST_CASE("harness: the allocation tripwire counts one allocation and counts non
 
 namespace
 {
+/* ------------------------------------------------------------- run sets --- */
+
+/** The two run-set commands, spelled as their patterns. `AGENTS.md` §11 and `tools/AGENTS.md` state the amended
+    pair, M5 §3 rule 3 froze the first one; the criterion below is the *identity* of the two selections, which
+    cannot be stated without both strings. ctest matches `-E`/`-R` with POSIX extended regexes, so
+    `std::regex::extended` is the same matcher it uses. */
+constexpr const char *kQuickAmended = "OfflineRender|long:";
+constexpr const char *kQuickFrozen = "OfflineRender|cross product long";
+constexpr const char *kLongAmended = "OfflineRender|long:";
+constexpr const char *kLongFrozen = "OfflineRender|cross product long";
+/** The amendment with its `:` dropped — the shape this leg exists to refuse (§07 §5 arm 4). */
+constexpr const char *kQuickColonless = "OfflineRender|long";
+
+/** ctest's `-E`: a case runs in the quick set unless the pattern matches it. */
+bool excludedFromQuick(const char *name, const char *pattern)
+{
+    return std::regex_search(std::string(name), std::regex(pattern, std::regex::extended));
+}
+
+bool carriesLongMarker(const char *name)
+{
+    return std::string_view(name).find("long: ") != std::string_view::npos;
+}
+
+/** One case name the suite has, or one a later item could write. `registered` rows are real; the two
+    `word only` rows are counterexamples — a name carrying the word *long* without the marker, which is exactly
+    what the `:` is for, and no case in the suite has that shape today. A leg cannot arm itself against a future
+    name by waiting for it, so the shape is in the table. */
+struct RunSetName
+{
+    const char *name;
+    bool registered;
+    bool predatesMode2;
+};
+
+const std::vector<RunSetName> &runSetNames()
+{
+    static const std::vector<RunSetName> names{
+        { "OfflineRender", true, true },
+        { "harness: the shell adds nothing at the matrix shape (Shipped chain)", true, true },
+        { "cross product: every callback plan gives the same samples at the matrix length", true, true },
+        { "cross product long: every callback plan and the absolute anchor at the shipped length", true, true },
+        { "cross product long: every callback plan and mode 2's landing at the shipped pair", true, false },
+        { "reconfigure: sampleRate alone forces a re-prepare", true, true },
+        { "mode: a mode switch re-prepares exactly once and the record names the engine", true, false },
+        { "live ir: JuceFft delta in the input returns the kernel, one hop late", true, false },
+        { "live ir long: JuceFft the kernel that lands at the top of the length set is the one-shot build",
+          true, false },
+        { "live ir long: at the shipped hop and length the delta lands on the tap, not somewhere near it",
+          true, false },
+        /* This leg's own name. It carries the word *long* without the marker, which is what makes dropping the
+           colon measurable rather than hypothetical: `ctest -N -E "OfflineRender|long"` selects one case fewer
+           than the amended pattern, and the case it loses is the one that argues for the colon. */
+        { "harness: the run-set patterns differ only on a long marker, and agree on every name that predates "
+          "mode 2",
+          true, false },
+        { "cross product: the longest callback plan is still one render", false, false },
+        { "live ir: a delta in A along the whole kernel stays inside the rung", false, false },
+    };
+    return names;
+}
+}
+
+TEST_CASE("harness: the run-set patterns differ only on a long marker, and agree on every name that predates "
+          "mode 2")
+{
+    /* M6 item 07's first leg, and the reason the command amendment lands before the first long case it selects:
+       it changes a string four documents quote, so the change is decided by a run rather than by review. C1's
+       claim is the identity of the two selections over the names that predate mode 2 — a pattern that is the
+       identity on the set it replaces is safe to put in a document.
+
+       The rows that do differ are mode 2's own long arms, and they are the amendment's substance rather than a
+       cost: under the frozen pattern a `"live ir long: "` case runs inside the quick set while the long set omits
+       it, which is F-021's mechanism wearing a runner's clothes. The counts the two commands produce on this tree
+       are measured with ctest and recorded in the item's §10; what this leg holds is the marker rule the
+       one-liner cannot state. */
+    int preMode2Differences = 0;
+    int movedByTheAmendment = 0;
+    juce::String movedNames;
+    for (const auto &row : runSetNames())
+    {
+        CAPTURE(row.name);
+        const bool monolith = std::string_view(row.name) == "OfflineRender";
+        const bool amended = excludedFromQuick(row.name, kQuickAmended);
+        const bool frozen = excludedFromQuick(row.name, kQuickFrozen);
+
+        /* The amended pattern is exactly the marker rule — the monolith and the long-marked names, nothing else —
+           and the long command selects exactly what the quick one drops, so the two runs partition the suite. */
+        CHECK(amended == (monolith || carriesLongMarker(row.name)));
+        CHECK(excludedFromQuick(row.name, kLongAmended) == amended);
+        CHECK(frozen == (monolith || std::string_view(row.name)
+                                     .find("cross product long: ") != std::string_view::npos));
+
+        if (amended != frozen)
+        {
+            if (!movedNames.isEmpty())
+                movedNames += ", ";
+            movedNames += row.name;
+            ++movedByTheAmendment;
+        }
+        if (row.predatesMode2 && amended != frozen)
+            ++preMode2Differences;
+    }
+
+    INFO("frozen -E \"" << kQuickFrozen << "\" against amended -E \"" << kQuickAmended
+                        << "\", names moved: " << movedNames.toRawUTF8());
+    CHECK(preMode2Differences == 0);
+    /* Two, not three: the cross product's long name is caught by the frozen pattern as well, so the amendment
+       does not move it. What moves is exactly the mode-2 long arms — 05's seam arm and 07's shell arm. A third
+       moved name would be one that is long by neither rule, or a long-marked name the amendment left behind in
+       the quick set. */
+    CHECK(movedByTheAmendment == 2);
+
+    /* The colon. A name that merely contains the word *long* stays in the quick set under the amended pattern and
+       leaves it under the colonless one — §5 arm 4, and on this tree it costs a registered case rather than an
+       abstraction: the identity leg's own name is the witness, which is why `-N` under the colonless pattern
+       reports one case fewer than it does under the amended one. The two unregistered rows keep the *shape* in
+       the table, because a leg cannot arm itself against a future name by waiting for it. */
+    juce::String colonlessWitnesses;
+    int colonlessOnRegistered = 0;
+    for (const auto &row : runSetNames())
+    {
+        if (excludedFromQuick(row.name, kQuickAmended)
+            || !excludedFromQuick(row.name, kQuickColonless))
+            continue;
+        if (row.registered)
+            ++colonlessOnRegistered;
+        if (!colonlessWitnesses.isEmpty())
+            colonlessWitnesses += ", ";
+        colonlessWitnesses += row.name;
+    }
+    INFO("names the colonless pattern would drop from the quick set: " << colonlessWitnesses.toRawUTF8());
+    CHECK_FALSE(colonlessWitnesses.isEmpty());
+    CHECK(colonlessOnRegistered == 1);
+}
+
+namespace
+{
 /** `--dump-wavs` belongs to this binary, so it has to leave argv before Catch2 turns an unrecognised argument
     into a usage error and exits 2 without running a case. */
 bool takeDumpWavFlag(int &argc, char **argv)
@@ -400,10 +552,143 @@ bool takeDumpWavFlag(int &argc, char **argv)
 }
 }
 
+/* ------------------------------------------- mode 2's landing, through the shell --- */
+
+/** Where a delta has to land, from `liveirmodel`'s schedule and the shell's declared `R` — never from the
+    engine's counters, which is the thing under test (F-017).
+
+    An impulse at the last sample of a settled deadline's capture window is the only energy in that window, so
+    unit-L2 leaves the kernel a unit tap at `L_ir - 1` whatever the Hann scaled it to. The hop that assigns the
+    fade's last step is the last hop before the next deadline, so the tap is heard at weight 1 from
+    `latch + period`; the scheduler's pre-fill and the convolver's own `W = P` (D-047 keeps them separate) move
+    the answer `R + W + L_ir - 1` samples further on. */
+struct Landing
+{
+    int probeB = 0;
+    int probeA = 0;
+    int landed = 0;
+};
+
+Landing landingAt(int hop, int irLength, int latency)
+{
+    const liveirmodel::Schedule schedule = liveirmodel::scheduleFor(hop, irLength, kSampleRate);
+    const int latch = (liveirmodel::warmUpHops(schedule) / schedule.period + 1) * schedule.period;
+    Landing where;
+    where.probeB = (latch + 1) * hop - 1;
+    where.landed = (latch + schedule.period) * hop;
+    where.probeA = where.landed - latency - hop - (irLength - 1);
+    return where;
+}
+
+std::size_t peakIndexOf(const Stream &stream, std::size_t channel)
+{
+    const auto &samples = stream[channel];
+    std::size_t best = 0;
+    for (std::size_t i = 1; i < samples.size(); ++i)
+        if (std::abs(samples[i]) > std::abs(samples[best]))
+            best = i;
+    return best;
+}
+
+/** One landing, at one shape and length, on two callback plans. The shell is configured fresh for each plan:
+    the update machine's hop counter is transport state, so a second sweep on the same instance would start
+    somewhere else in the schedule and the index below would mean nothing. */
+bool checkLiveIrLanding(juce::String &detail, const Shape &shape, int irLength, int lengthsOfL)
+{
+    const int total = lengthsOfL * irLength;
+    std::vector<std::vector<int>> plans;
+    plans.push_back(blocksSummingTo(total, 0));
+    plans.push_back(constantBlocks(total, 7));
+
+    Stream first;
+    double worst = 0.0;
+    for (std::size_t plan = 0; plan < plans.size(); ++plan)
+    {
+        auto processor = makeProcessor();
+        if (!configure(*processor, kStereoWithB, shape, entangle::EngineMode::LiveIr, irLength)
+            || !parkLevelStage(*processor))
+        {
+            detail = "the shell refused this layout or the level-stage park";
+            return false;
+        }
+        const Landing where = landingAt(shape.hop, irLength, processor->getLatencySamples());
+        if (where.probeA <= 0 || where.landed + 4 * shape.hop >= total)
+        {
+            detail = juce::String::formatted("probe in A at %d, answer at %d of %d — the run does not reach the "
+                                             "tap at full weight",
+                                             where.probeA, where.landed, total);
+            return false;
+        }
+
+        Stream a(2, std::vector<float>(static_cast<std::size_t>(total), 0.0f));
+        a[0][static_cast<std::size_t>(where.probeA)] = 0.5f;
+        Stream b(2, std::vector<float>(static_cast<std::size_t>(total), 0.0f));
+        for (auto &channel : b)
+            channel[static_cast<std::size_t>(where.probeB)] = 0.3f;
+        const auto out = render(*processor, a, &b, plans[plan]);
+        if (out.empty())
+        {
+            detail = "the render produced no rows";
+            return false;
+        }
+
+        Stream raw(out.size(), std::vector<float>(static_cast<std::size_t>(total), 0.0f));
+        raw[0][static_cast<std::size_t>(where.landed)] = 0.5f;
+        const auto expected = shapedBySafetyStages(raw, kMatrixMix.gainDb, true, true);
+        const auto delta = compareChannel(out, 0, expected, 0);
+        if (plan == 0)
+            first = out;
+        else if (const auto between = compareStreams(first, out); !(between.worst <= 0.0))
+        {
+            detail = juce::String::formatted("the landing moved with the callback plan (max %.3e)",
+                                             between.worst);
+            return false;
+        }
+        if (peakIndexOf(out, 0) != static_cast<std::size_t>(where.landed))
+        {
+            detail = juce::String::formatted("peak at %d, expected %d", static_cast<int>(peakIndexOf(out, 0)),
+                                             where.landed);
+            return false;
+        }
+        if (!channelIsExactSilence(out, 1))
+        {
+            detail = "channel 1, which has no main input to convolve, made a sample";
+            return false;
+        }
+        worst = std::max(worst, delta.worst);
+        detail = juce::String::formatted("B at %d, A at %d, answer at %d = A+R+W+L_ir-1 (R=%d, W=%d), model max "
+                                         "%.3e over %zu plans, %d hops of run",
+                                         where.probeB, where.probeA, where.landed,
+                                         processor->getLatencySamples(), shape.hop, worst, plans.size(),
+                                         total / shape.hop);
+    }
+    return !(worst > kDeltaTolerance);
+}
+
+TEST_CASE("live ir: a delta in A through the shell lands on the tap the snapshot wrote")
+{
+    /* The dial's shortest length at the largest hop: the shipped physics at the cost of a mode-1 matrix cell.
+       Item 07 §2's quick arm — the long sibling below is the one at the shipped pair. */
+    juce::String detail;
+    const bool passed = checkLiveIrLanding(detail, kTightest,
+                                           EntangleAudioProcessor::irLengthValues.front(), 8);
+    INFO(detail.toRawUTF8());
+    CHECK(passed);
+}
+
+TEST_CASE("live ir long: at the shipped hop and length the delta lands on the tap, not somewhere near it")
+{
+    juce::String detail;
+    const bool passed = checkLiveIrLanding(
+        detail, kDefault,
+        EntangleAudioProcessor::irLengthValues[EntangleAudioProcessor::defaultIrLengthIndex], 6);
+    INFO(detail.toRawUTF8());
+    CHECK(passed);
+}
+
 int main(int argc, char **argv)
 {
     const bool askedForWavs = takeDumpWavFlag(argc, argv);
-
     /* The APVTS flush timer needs a message manager, and constructing one claims this thread as the message
        thread (F-018) — which is exactly why the filter below is needed: every prepare in a leg on this thread
        writes a layoutReport() line. ScopedJuceInitialiser_GUI is OfflineRender main()'s first statement for the

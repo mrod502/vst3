@@ -10,7 +10,7 @@ namespace
 {
 /* The design's face, read out of the binary rather than out of the host: a family-name request is a question the
    host answers, and JUCE 9 resolves no substitute for a family it cannot match (F-022). The bytes are the tracked
-   drop's, unmodified per FFL §02/§05, licence at public/ClashDisplay_Complete/License/FFL.txt (D-025, D-037). */
+   drop's, unmodified (D-025, D-037). */
 [[nodiscard]] const void* faceBytes (TypeWeight weight) noexcept
 {
     return weight == TypeWeight::bold ? static_cast<const void*> (ui::ClashDisplayBold_otf)

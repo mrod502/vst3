@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <bit>
+#include <string>
+#include <string_view>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -369,6 +371,55 @@ TEST_CASE("JuceFft on macOS has no FFTW engine to fall through to", "[jucefft]")
     {
         INFO("missing " << name);
         CHECK(dlsym(accelerate, name) != nullptr);
+    }
+}
+#endif
+
+#if defined(__linux__) || defined(__APPLE__)
+/** D-040's identity rule, legged: a figure without its engine is not evidence, so the string that
+    names it is checked against the same residency evidence the probe reads. Hardcoding a name in
+    `probeEngine` reddens this case, which is what makes the instruments' identity lines a check
+    rather than a print. */
+TEST_CASE("JuceFft's identity line agrees with what the process has loaded", "[jucefft]")
+{
+    static constexpr std::string_view kKnown[] {"FFTW", "FFTW (static)", "vDSP", "Intel MKL",
+                                                "Intel IPP", "JUCE fallback"};
+    static constexpr std::string_view kSoname =
+#if defined(__APPLE__)
+        "libfftw3f.dylib";
+#else
+        "libfftw3f.so";
+#endif
+
+    const fft::JuceFft engine(256);
+    const auto identity = engine.engineIdentity();
+    INFO("name=" << identity.name << " symbol=" << identity.symbol << " method=" << identity.method
+                 << " soname=" << identity.soname);
+
+    const std::string_view name {identity.name};
+    CHECK(std::any_of(std::begin(kKnown), std::end(kKnown),
+                      [&](std::string_view known) { return known == name; }));
+    CHECK_FALSE(std::string_view {identity.method}.empty());
+
+    void* const handle = dlopen(std::string(kSoname).c_str(), RTLD_LAZY | RTLD_NOLOAD);
+    const bool fftwAnswered =
+        handle != nullptr && dlsym(handle, "fftwf_execute_dft_r2c") != nullptr;
+    if (handle != nullptr)
+        dlclose(handle);
+    const bool aheadOfSharedFftw = dlsym(RTLD_DEFAULT, "DftiCreateDescriptor") != nullptr
+                                   || dlsym(RTLD_DEFAULT, "ippsFFTFwd_RToPack_32f") != nullptr
+                                   || dlsym(RTLD_DEFAULT, "vDSP_fft_zrip") != nullptr;
+
+    if (fftwAnswered && !aheadOfSharedFftw)
+    {
+        CHECK(name == "FFTW");
+        CHECK(std::string_view {identity.soname} == kSoname);
+        CHECK(std::string_view {identity.symbol} == "fftwf_execute_dft_r2c");
+    }
+    else
+    {
+        INFO("shared FFTW is not the highest-priority engine that answered");
+        CHECK(name != "FFTW");
     }
 }
 #endif

@@ -28,13 +28,16 @@
     is the `FailDump` hook on the three expectations, which is inert unless a caller hands one over.
 
     M5 item 02 lifted the channel-matrix models into here the same way — `describe`, the parked-dial state, the
-    accepted-triple table, the cell type and the two slot models — because its cross-product binary is their
+    accepted-triple table, the cell type and the slot models — because its cross-product binary is their
     second consumer and restating the expected routing in a second place is the F-020 failure mode. They print
-    nothing on their own, so §5.20's baseline is unaffected by the move.
+    nothing on their own, so §5.20's baseline is unaffected by the move. `07` added the mode axis to the cell and
+    `foldedMeanModel` beside the two that were there, and moved the table and the cell models into
+    `HarnessShellMatrix.cpp` and the shell-less render routes into `HarnessShellReference.cpp` — the AGENTS §8
+    500-line rule, on a file this item had already edited.
 
-    This target *links* `vstplug` and never adds a shell `.cpp` to its own sources, so the shell a leg renders and
-    the plugin the VST3 bundle loads are the same object code — the property §5.1's shell-identity legs rest on
-    and `EngineChain.h`'s "one builder, two callers" warning is about. */
+    This target *links* `vstplug` and never adds the plugin's shell `.cpp` to its own sources, so the shell a leg
+    renders and the plugin the VST3 bundle loads are the same object code — the property §5.1's shell-identity legs
+    rest on and `EngineChain.h`'s "one builder, two callers" warning is about. */
 
 /* No `createPluginFilter()` declaration here: juce_audio_processors.h declares it at global scope to spare plugin
    code a missing-prototype warning, and the definition comes from the linked vstplug. Re-declaring it in a header
@@ -104,7 +107,12 @@ struct ReportCounters
 };
 ReportCounters countersOf(const juce::String &report);
 bool applyLayout(juce::AudioProcessor &processor, const BusSetup &bus);
-bool configure(juce::AudioProcessor &processor, const BusSetup &bus, const Shape &shape);
+/** Configures a shell onto one layout and shape and prepares it. `mode` and `irLength` are written to their
+    dials before `prepareToPlay`, because the prepare is what installs an engine (D-048): a dial moved after it
+    describes a chain the leg has not built. Grain leaves both dials alone, which is what keeps every leg that
+    predates mode 2 rendering exactly what it rendered before. */
+bool configure(juce::AudioProcessor &processor, const BusSetup &bus, const Shape &shape,
+               entangle::EngineMode mode = entangle::EngineMode::Grain, int irLength = 0);
 
 /** Writes the blend dial in the host's domain, q in [0, 1], and refuses anything else (D-038).
     Every p < 0 is out of range and p = 0 is q = 1, the same sounding position, so a leg that still holds a
@@ -230,7 +238,8 @@ struct AcceptedLayout
 const std::array<AcceptedLayout, 12> &acceptedLayouts();
 const AcceptedLayout *acceptedLayout(int chA, int chB) noexcept;
 
-/** One row of a matrix: an accepted layout run at one shape, under the name its section prints. */
+/** One row of a matrix: an accepted layout run at one shape and on one engine, under the name its section
+    prints. */
 struct MatrixCell
 {
     const char *name;
@@ -243,23 +252,39 @@ struct MatrixCell
     const char *family;
     std::array<std::uint16_t, engine::kMaxChannels> a{};
     std::array<std::uint16_t, engine::kMaxChannels> b{};
+    /** The engine axis, defaulted to the engine every cell that predates M6 means. `irLength` is 0 unless the
+        live-IR engine is the installed one — `ChainConfig`'s convention (D-047), not a harness invention, so a
+        grain cell cannot carry a kernel length that sizes nothing. */
+    entangle::EngineMode mode = entangle::EngineMode::Grain;
+    int irLength = 0;
 
-    /** 8L — 16 hops at the matrix shape, leaving 2L of room after an impulse at n0 = 0, whose response
-        occupies [n0 + L, n0 + 2L − 1]. A run has to clear the bounds its assertions land after, so a driver
-        checks this per cell before any leg runs: an assertion mid-transient is not evidence, and shortening a
-        section is the likeliest way to break it silently. */
+    /** 8× the cell's running length — 16 hops at the matrix shape, leaving 2L of room after an impulse at
+        n0 = 0, whose response occupies [n0 + L, n0 + 2L − 1]. A run has to clear the bounds its assertions land
+        after, so a driver checks this per cell before any leg runs: an assertion mid-transient is not evidence,
+        and shortening a section is the likeliest way to break it silently. Mode 2's running length is its
+        `L_ir`, which is what its response occupies; mode 1's is the clamped grain length. */
     int runningLengthSamples() const noexcept
     {
-        return 8 * EntangleAudioProcessor::clampGrainLength(shape.chosen, shape.hop);
+        return 8 * runningLength();
+    }
+
+    int runningLength() const noexcept
+    {
+        return mode == entangle::EngineMode::LiveIr
+                   ? irLength
+                   : EntangleAudioProcessor::clampGrainLength(shape.chosen, shape.hop);
     }
 };
 
-/** An accepted layout at a shape, under its own name unless the section wants a suffix on it. The only way to
-    make a `MatrixCell`: the mapping cannot be spelled at a call site. `displayName` and `family` override what
-    the triple says, for a row that exists to witness something other than the routing — §5.20's second (1,5,1)
-    row is the shape assumption, not a second look at 1/5. */
+/** An accepted layout at a shape and an engine, under its own name unless the section wants a suffix on it. The
+    only way to make a `MatrixCell`: the mapping cannot be spelled at a call site. `displayName` and `family`
+    override what the triple says, for a row that exists to witness something other than the routing — §5.20's
+    second (1,5,1) row is the shape assumption, not a second look at 1/5. `irLength` is ignored by a grain cell,
+    which is the convention `ChainConfig` states rather than a convenience. */
 MatrixCell matrixCellOf(const AcceptedLayout &layout, const Shape &shape,
-                        const char *displayName = nullptr, const char *family = nullptr) noexcept;
+                        const char *displayName = nullptr, const char *family = nullptr,
+                        entangle::EngineMode mode = entangle::EngineMode::Grain,
+                        int irLength = 0) noexcept;
 
 /** A cell rendered through a fresh shell at its own layout and shape with the stage parked. A leg that needs
     two cells at a time cannot share another's rig; a failed configure prints its own FAIL inside `configure`
@@ -281,9 +306,21 @@ Stream slotModel(const MatrixCell &cell, const Stream &a, std::size_t slot, cons
     this is the broadcast and diagonal model; with 1/chB it is the model for a consolidated slot fed a single
     sidechain channel, because the fold is linear and the mean of one channel is that channel over chB. The
     scale lands on the *output* here and on the *input* in the scheduler, and the rounding difference between
-    those two is exactly what kDeltaTolerance is for. */
+    those two is exactly what kDeltaTolerance is for.
+
+    `scale` is a mode-1 linearity: mode 2's kernel is normalised to unit L2, so folding is not a scale on the
+    output and a consolidated mode-2 slot has `foldedMeanModel` as its reference. A mode-2 cell asking for a
+    scaled pair is refused loudly rather than answered with an expectation that agrees with nothing. */
 Stream monoPairModel(const MatrixCell &cell, const Stream &a, std::size_t slot, const Stream &side,
                      std::size_t sideChannel, float scale, const std::vector<int> &blocks);
+
+/** conv(A[a[slot]], mean(side)) with the fold done by the harness on one channel before the reference runs,
+    through `meanWithOneReciprocal` — `HopScheduler::foldSidechain`'s arithmetic restated, ascending source
+    order and the reciprocal once at the end. This is the consolidated slot's model in mode 2: the snapshot is
+    taken of what the engine is handed, which is the mean, and the unit-L2 conditioning that follows is not
+    linear in it. */
+Stream foldedMeanModel(const MatrixCell &cell, const Stream &a, std::size_t slot, const Stream &side,
+                       const std::vector<int> &blocks);
 
 /** Where a failing expectation writes the stream it was shown.
 

@@ -29,6 +29,17 @@ class JuceFft final : public IFft
 public:
     struct Impl;
 
+    /** Which transform engine the adapter is driving, and how that was proved (D-040). Every member
+        is a string literal, so reading it allocates nothing; an unresolved probe says `unknown` or
+        `JUCE fallback` with the reason, never a guess. */
+    struct Identity
+    {
+        const char* name;   ///< "FFTW", "FFTW (static)", "vDSP", "Intel MKL", "Intel IPP", "JUCE fallback", "unknown"
+        const char* symbol; ///< the symbol that decided it, "" when none did
+        const char* method; ///< what resolved it, or why nothing did
+        const char* soname; ///< the object opened to decide it, "" when the lookup needed none
+    };
+
     /** Allocates, builds the JUCE transform and calibrates: belongs in prepareToPlay, never on
         the audio path. @param sizeF transform size F, a power of two >= 2. */
     explicit JuceFft(int sizeF);
@@ -42,6 +53,12 @@ public:
     void forward(const float* in, float* bins) const noexcept override;
 
     void inverse(const float* bins, float* out) const noexcept override;
+
+    /** The engine this instance's transforms go to, probed at construction (prepare side: the lookup
+        takes the dynamic-loader lock). Gain cannot tell engines apart (`D-006`) and `DT_NEEDED`
+        cannot see one JUCE opens at runtime (`F-034`), so identity comes from a positive symbol
+        probe in the process that ran the transform. Never call it on the audio path. */
+    Identity engineIdentity() const noexcept;
 
     /** The installed engine's un-normalised forward gain as measured at construction. */
     float forwardGain() const noexcept;

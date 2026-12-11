@@ -26,11 +26,13 @@
 
 #include <HarnessShell.hpp>
 #include <LayoutGate.hpp>
+#include <LiveIrSchedule.hpp>
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <random>
 #include <vector>
 
@@ -46,10 +48,12 @@ using harness::compareStreams;
 using harness::configure;
 using harness::constantBlocks;
 using harness::delayedBy;
+using harness::foldedMeanModel;
 using harness::kDeltaTolerance;
 using harness::kDefault;
 using harness::kMaxBlock;
 using harness::kMatrixAmplitude;
+using harness::kMatrixMix;
 using harness::kSampleRate;
 using harness::kTightest;
 using harness::makeProcessor;
@@ -59,7 +63,10 @@ using harness::monoPairModel;
 using harness::noiseStream;
 using harness::parkLevelStage;
 using harness::render;
+using harness::renderOf;
+using harness::setBlendDial;
 using harness::Shape;
+using harness::shapedBySafetyStages;
 using harness::singleImpulse;
 using harness::slotModel;
 using harness::slotModelName;
@@ -78,6 +85,20 @@ constexpr Shape kShippedShape = kDefault;
     (`preflight:` lines), and §10 of the item file carries the `8L` figure that decision was made against. */
 constexpr int kShortRunLengths = 8;
 constexpr int kLongRunLengths = 4;
+
+/** The two `L_ir` the mode axis runs on, both read from where `03` defines the dial rather than spelled out
+    here: the shortest length it offers, which is the mode-2 counterpart of the matrix shape's shortest grain,
+    and the shipped default, which is the mode-2 half of the long arm's shipped pair. A dial that gains or drops
+    a length moves these legs with it instead of leaving a number behind that no host can select. */
+constexpr int kShortIrLength = EntangleAudioProcessor::irLengthValues.front();
+constexpr int kShippedIrLength = EntangleAudioProcessor::irLengthValues[EntangleAudioProcessor::defaultIrLengthIndex];
+
+/** The mode-2 runs are multiples of `L_ir`, and the long one is longer than mode 1's `4L` because its
+    assertions land later than one filter length does: the update machine has to warm up, latch, build and fade
+    before the kernel in force is the one a leg is measuring. `runBounds` prints both figures per cell; a leg
+    that cannot reach them says so instead of measuring silence and calling it a result (`F-039`). */
+constexpr int kShortIrRunLengths = 8;
+constexpr int kLongIrRunLengths = 6;
 
 /** The milestone's callback sizes, each of which has to appear as a *uniform* plan. */
 constexpr std::array<int, 5> kMilestoneSizes{{1, 7, 64, 128, 4096}};
@@ -195,31 +216,44 @@ juce::String planListText(int total)
     this is wired rather than decorative. */
 struct RunBounds
 {
-    int length = 0;   ///< the running L, after the shell's clamp
+    int length = 0;   ///< the running L — mode 1's after the shell's clamp, mode 2's `L_ir` as set
     int total = 0;    ///< the run
-    int response = 0; ///< 2L: an impulse at n0 = 0 answers across [L, 2L-1]
+    int response = 0; ///< 2L mode 1 (a grain straddles two hops of history), L mode 2 (one filter's taps)
     int latency = 0;  ///< R, which is the hop at every layout this binary runs
     int stage = 0;    ///< the level stage's window + release, asked of the class even though the stage is parked
+    int warm = 0;     ///< mode 2 only: samples the update machine needs before its kernel is conditioned from a capture that holds a whole L_ir
+    bool liveIr = false;
     bool cleared = false;
 };
 
-RunBounds runBounds(const Shape &shape, int lengthsOfL)
+RunBounds runBounds(const Shape &shape, int lengthsOfL,
+                    entangle::EngineMode mode = entangle::EngineMode::Grain, int irLength = 0)
 {
     dsp::LevelNormalizer stage;
     stage.prepare(kSampleRate, 1, shape.hop);
     RunBounds bounds;
-    bounds.length = EntangleAudioProcessor::clampGrainLength(shape.chosen, shape.hop);
+    bounds.liveIr = mode == entangle::EngineMode::LiveIr;
+    bounds.length = bounds.liveIr ? irLength
+                                  : EntangleAudioProcessor::clampGrainLength(shape.chosen, shape.hop);
     bounds.total = lengthsOfL * bounds.length;
-    bounds.response = 2 * bounds.length;
+    bounds.response = bounds.liveIr ? bounds.length : 2 * bounds.length;
+    const liveirmodel::Schedule schedule = liveirmodel::scheduleFor(shape.hop, bounds.length, kSampleRate);
+    bounds.warm = bounds.liveIr ? liveirmodel::warmUpHops(schedule) * shape.hop : 0;
     bounds.latency = shape.hop;
     bounds.stage = static_cast<int>(stage.windowSamples())
                    + static_cast<int>(kSampleRate * dsp::LevelNormalizer::releaseMs * 0.001);
-    bounds.cleared = bounds.total > bounds.response + bounds.latency && bounds.total > bounds.stage;
+    bounds.cleared = bounds.total > bounds.response + bounds.latency && bounds.total > bounds.stage
+                     && bounds.total > bounds.warm + bounds.response + bounds.latency;
     return bounds;
 }
 
 juce::String boundsText(const RunBounds &bounds)
 {
+    if (bounds.liveIr)
+        return juce::String::formatted(
+            "H=%d L_ir=%d, %d samples (%d hops) vs L+R=%d after a %d-hop warm-up and the stage's %d",
+            bounds.latency, bounds.length, bounds.total, bounds.total / bounds.latency,
+            bounds.response + bounds.latency, bounds.warm / bounds.latency, bounds.stage);
     return juce::String::formatted("H=%d L=%d, %d samples (%d hops) vs 2L+R=%d and the stage's %d",
                                    bounds.latency, bounds.length, bounds.total,
                                    bounds.total / bounds.latency, bounds.response + bounds.latency,
@@ -373,7 +407,8 @@ bool checkInvariance(Report &report, const MatrixCell &cell, const RunBounds &bo
     }
 
     auto processor = makeProcessor();
-    if (!configure(*processor, *cell.bus, cell.shape) || !parkLevelStage(*processor))
+    if (!configure(*processor, *cell.bus, cell.shape, cell.mode, cell.irLength)
+        || !parkLevelStage(*processor))
     {
         report.line(false, cell.name, "configure", "the shell refused this layout or the level-stage park");
         return false;
@@ -434,7 +469,8 @@ bool checkAnchor(Report &report, const MatrixCell &cell, const RunBounds &bounds
         return false;
     }
     auto processor = makeProcessor();
-    if (!configure(*processor, *cell.bus, cell.shape) || !parkLevelStage(*processor))
+    if (!configure(*processor, *cell.bus, cell.shape, cell.mode, cell.irLength)
+        || !parkLevelStage(*processor))
     {
         report.line(false, cell.name, "configure", "the shell refused this layout or the level-stage park");
         return false;
@@ -539,6 +575,211 @@ bool checkAnchor(Report &report, const MatrixCell &cell, const RunBounds &bounds
     return passed;
 }
 
+/* ------------------------------------------------------- mode 2's absolute --- */
+
+/** Index of the largest-magnitude sample of one channel — the mode-2 legs assert a *position*, so the position
+    has to be read off the stream rather than inferred from a threshold that a moved peak would clear anyway. */
+std::size_t peakIndexOf(const Stream &stream, std::size_t channel)
+{
+    const auto &samples = stream[channel];
+    std::size_t best = 0;
+    for (std::size_t i = 1; i < samples.size(); ++i)
+        if (std::abs(samples[i]) > std::abs(samples[best]))
+            best = i;
+    return best;
+}
+
+Stream zerosOf(int channels, int samples)
+{
+    return Stream(static_cast<std::size_t>(channels),
+                  std::vector<float>(static_cast<std::size_t>(samples), 0.0f));
+}
+
+/** Where mode 2 puts a delta, to the sample — §0 C's absolute, one per triple.
+
+    The kernel *is* the sidechain snapshot, so an impulse in B is a unit tap at an index the harness picks: it is
+    the only energy in the capture, so the unit-L2 step leaves it at exactly 1.0 whatever the Hann scaled it to
+    (`F-004` forbids any other factor, and there is none). `processHop` pushes the hop's frames before it steps
+    the schedule, so a latch at hop `l` reads the window ending at `(l + 1)H - 1`; feed the impulse there and the
+    tap sits at `L_ir - 1`. An impulse in A is then heard at `R + W + L_ir - 1` samples after it was written —
+    `R` being the scheduler's pre-fill and `W = P` the convolver's own delay, which the pre-fill does not cover —
+    and that index is the assertion. The run being long enough to see something is not (`F-021`).
+
+    The schedule is `liveirmodel`'s, not the engine's: the machine keeps `period` hops between latches once
+    settled, reads a build's slot at weight 0 until the hop that assigns the target, and flips only after the hop
+    that assigns `(0, 1)` convolved. So the tap is heard at weight 1 from `latch + period`, for `buildHops` hops
+    before the next deadline takes the slot back — the answer lands inside that stretch, and the run has to reach
+    it, which is what `L + R` alone does not say (`boundsText`).
+
+    Every other channel is exactly 0.0f: the other A sources are silent and `q` = 1 puts the dry weight at exactly
+    0, so a channel with nothing to convolve outputs nothing at all. */
+bool checkLiveIrAnchor(Report &report, const MatrixCell &cell, const RunBounds &bounds)
+{
+    if (cell.mode != entangle::EngineMode::LiveIr || !bounds.cleared)
+    {
+        report.line(false, cell.name, "mode 2 bounds", boundsText(bounds));
+        return false;
+    }
+    auto processor = makeProcessor();
+    if (!configure(*processor, *cell.bus, cell.shape, cell.mode, cell.irLength)
+        || !parkLevelStage(*processor))
+    {
+        report.line(false, cell.name, "configure", "the shell refused this layout or the level-stage park");
+        return false;
+    }
+    const int hop = cell.shape.hop;
+    const auto blocks = canonicalPlan(bounds.total);
+    bool passed = report.line(processor->getLatencySamples() == hop, cell.name, "R is the hop in mode 2",
+                              juce::String::formatted("declared R=%d, W=P=%d, canonical plan %d callbacks",
+                                                      processor->getLatencySamples(), hop,
+                                                      static_cast<int>(blocks.size())));
+
+    const liveirmodel::Schedule schedule = liveirmodel::scheduleFor(hop, cell.irLength, kSampleRate);
+    const int latch = (liveirmodel::warmUpHops(schedule) / schedule.period + 1) * schedule.period;
+    const int probeB = (latch + 1) * hop - 1;
+    const int heard = (latch + schedule.period) * hop;
+    /* The pre-fill (`R`, what the host compensates) delays everything the scheduler drains, dry included; the
+       convolver's `W = P` is the engine's own and is not covered by it — which is why D-047 keeps the declared
+       figure the hop and no leg here asserts a measured delay against it. */
+    const int delay = processor->getLatencySamples() + hop;
+    const int probeA = heard - delay - (cell.irLength - 1);
+    if (probeA <= 0 || heard + 4 * hop >= bounds.total)
+    {
+        report.line(false, cell.name, "the anchor's geometry",
+                    juce::String::formatted("period=%d build=%d: probe in A at %d, answer at %d of %d — the run "
+                                            "does not reach the tap at full weight",
+                                            schedule.period, schedule.buildHops, probeA, heard, bounds.total));
+        return false;
+    }
+
+    auto a = zerosOf(cell.chA, bounds.total);
+    a[0][static_cast<std::size_t>(probeA)] = 0.5f;
+    Stream side;
+    if (cell.chB > 0)
+    {
+        side = zerosOf(cell.chB, bounds.total);
+        for (auto &channel : side)
+            channel[static_cast<std::size_t>(probeB)] = 0.3f;
+    }
+    const auto out = render(*processor, a, cell.chB > 0 ? &side : nullptr, blocks);
+
+    /* With no sidechain bus there is no snapshot and no kernel, and the law has no wet to reach for:
+       `effectiveBlend` returns the dry endpoint when the sidechain is absent, so what comes out is A itself,
+       delayed by the pre-fill and nothing else. That is the floor the wet legs above are measured against, and
+       it is an absolute of its own — the dry path's delay through the shell is the declared `R`, to the sample. */
+    if (cell.chB == 0)
+    {
+        const Stream dry = delayedBy(a, processor->getLatencySamples());
+        double worst = 0.0;
+        for (std::size_t slot = 0; slot < out.size(); ++slot)
+            worst = std::max(worst, compareChannel(out, slot, dry, slot).worst);
+        return report.line(!(worst > kDeltaTolerance), cell.name, "no sidechain, so no kernel and the dry bus",
+                           juce::String::formatted("%d channel(s), A at their own source, delayed by the "
+                                                   "declared R=%d, max %.3e",
+                                                   static_cast<int>(out.size()),
+                                                   processor->getLatencySamples(), worst))
+               && passed;
+    }
+
+    auto raw = zerosOf(static_cast<int>(out.size()), bounds.total);
+    raw[0][static_cast<std::size_t>(heard)] = 0.5f;
+    const Stream expected = shapedBySafetyStages(raw, kMatrixMix.gainDb, true, true);
+
+    const double worst = compareChannel(out, 0, expected, 0).worst;
+    const std::size_t peak = peakIndexOf(out, 0);
+    int silentWrong = 0;
+    for (std::size_t slot = 1; slot < out.size(); ++slot)
+        if (!channelIsExactSilence(out, slot))
+            ++silentWrong;
+    return report.line(!(worst > kDeltaTolerance) && peak == static_cast<std::size_t>(heard)
+                           && silentWrong == 0,
+                       cell.name, "delta in A through the kernel a delta in B wrote",
+                       juce::String::formatted("B at %d (latch %d, tap %d), A at %d, answer at %d = A+R+W+L_ir-1"
+                                               ", peak at %d, model max %.3e, %d channel(s) answered that should "
+                                               "not have",
+                                               probeB, latch, cell.irLength - 1, probeA, heard,
+                                               static_cast<int>(peak), worst, silentWrong))
+           && passed;
+}
+
+/** The consolidated triple in mode 2: the sidechain folds to one mean *before* the snapshot, so a delta on any
+    one source conditions the kernel every channel convolves with — and unit L2 erases the fold's `1/4`, so the
+    kernel is the same filter whether one source or all four carry the impulse. The per-channel reading, that
+    channel 0's snapshot comes from source 0, predicts silence when the impulse is on the last source. This leg
+    is the refutation of that reading: same geometry as the anchor above, one source fed instead of four, and the
+    two renders compared against each other as well as against the model. */
+bool checkLiveIrFold(Report &report, const MatrixCell &cell, const RunBounds &bounds)
+{
+    if (cell.chA != 1 || cell.chB != 4 || cell.mode != entangle::EngineMode::LiveIr || !bounds.cleared)
+    {
+        report.line(false, cell.name, "the fold's own cell", boundsText(bounds));
+        return false;
+    }
+    const int hop = cell.shape.hop;
+    const auto blocks = canonicalPlan(bounds.total);
+    const liveirmodel::Schedule schedule = liveirmodel::scheduleFor(hop, cell.irLength, kSampleRate);
+    const int latch = (liveirmodel::warmUpHops(schedule) / schedule.period + 1) * schedule.period;
+    const int probeB = (latch + 1) * hop - 1;
+    const int heard = (latch + schedule.period) * hop;
+    const int probeA = heard - 2 * hop - (cell.irLength - 1); // R + W, both the hop here — see the anchor leg
+
+    auto a = zerosOf(cell.chA, bounds.total);
+    a[0][static_cast<std::size_t>(probeA)] = 0.5f;
+    auto all = zerosOf(cell.chB, bounds.total);
+    auto one = zerosOf(cell.chB, bounds.total);
+    for (auto &channel : all)
+        channel[static_cast<std::size_t>(probeB)] = 0.3f;
+    one[3][static_cast<std::size_t>(probeB)] = 0.3f;
+
+    /* Two processors, not one render after another on the same one: the update machine's hop counter is
+       transport state, and the second sweep has to start at the same hop the model starts at. */
+    const auto folded = renderOf(cell, a, &one, blocks);
+    const auto every = renderOf(cell, a, &all, blocks);
+    if (folded.empty() || every.empty())
+    {
+        report.line(false, cell.name, "configure", "the shell refused this layout or the level-stage park");
+        return false;
+    }
+    const auto delta = compareStreams(folded, every);
+
+    auto raw = zerosOf(static_cast<int>(folded.size()), bounds.total);
+    raw[0][static_cast<std::size_t>(heard)] = 0.5f;
+    const Stream expected = shapedBySafetyStages(raw, kMatrixMix.gainDb, true, true);
+    const double worst = compareChannel(folded, 0, expected, 0).worst;
+    const std::size_t peak = peakIndexOf(folded, 0);
+
+    const bool landed = report.line(!(worst > kDeltaTolerance) && peak == static_cast<std::size_t>(heard)
+                                        && delta.bitIdentical && !(delta.worst > 0.0),
+                                    cell.name, "four sidechain sources condition one kernel",
+                                    juce::String::formatted("impulse on source 3 alone answers at %d = "
+                                                            "probe+R+W+L_ir-1 (peak %d, model max %.3e); all four "
+                                                            "fed is %s the same stream (max %.3e), so the mean's "
+                                                            "1/4 is not in the kernel",
+                                                            heard, static_cast<int>(peak), worst,
+                                                            delta.bitIdentical ? "bit-for-bit" : "NOT",
+                                                            delta.worst));
+
+    /* The same cell on broadband material, against the two models a consolidated slot could plausibly have. The
+       fold is what the engine is handed, so it is what the snapshot holds and the conditioned kernel comes from;
+       a per-channel reading would snapshot sidechain source 0 alone and convolve that. The second figure is the
+       size of the difference between those two readings, and it has to be large — a leg that only shows the fold
+       model matching would also be satisfied by a model that matches everything. */
+    const auto wide = noiseStream(cell.chA, bounds.total, 70701U, kMatrixAmplitude);
+    const auto wideB = noiseStream(cell.chB, bounds.total, 70702U, kMatrixAmplitude);
+    const auto shellWide = renderOf(cell, wide, &wideB, blocks);
+    const double foldWorst = compareChannel(shellWide, 0, foldedMeanModel(cell, wide, 0, wideB, blocks), 0).worst;
+    const double splitWorst = compareChannel(shellWide, 0,
+                                             monoPairModel(cell, wide, 0, wideB, 0, 1.0f, blocks), 0).worst;
+
+    return report.line(!(foldWorst > kDeltaTolerance) && splitWorst > kDeltaTolerance,
+                       cell.name, "the snapshot is of the fold, not of one channel",
+                       juce::String::formatted("seeds 70701/70702 at %.2f, canonical plan: against the mean of the "
+                                               "four max %.3e; against source 0 alone max %.3e — the second is the "
+                                               "per-channel reading, and it is not what the engine convolved",
+                                               kMatrixAmplitude, foldWorst, splitWorst))
+           && landed;
+}
+
 /* ------------------------------------------------------------------ cases --- */
 
 /** The lines the anchor writes for the whole accepted set: R once per triple and one line per fed source. */
@@ -548,6 +789,13 @@ int expectedAnchorLines()
     for (const auto &layout : acceptedLayouts())
         lines += 1 + layout.chA + layout.chB;
     return lines;
+}
+
+/** The mode-2 anchor writes R and the landing per triple — two lines, whatever the triple's width, because the
+    kernel is one filter per channel and the fed-source loop that makes mode 1's count vary does not exist here. */
+int expectedLiveIrAnchorLines()
+{
+    return 2 * static_cast<int>(acceptedLayouts().size());
 }
 
 struct HalfSummary
@@ -563,23 +811,35 @@ struct HalfSummary
     instead of the matrix one. The only difference the code carries is the shape, the run multiple and the
     prefix — which is the point of the pair, and the reason `cross product long` has to be its own ctest case
     rather than another loop inside the quick one. */
-HalfSummary runHalf(const char *halfName, const Shape &shape, int lengthsOfL, bool withAnchor)
+HalfSummary runHalf(const char *halfName, const Shape &shape, int lengthsOfL, bool withAnchor,
+                    entangle::EngineMode mode = entangle::EngineMode::Grain, int irLength = 0,
+                    bool withInvariance = true)
 {
     Report report;
     const auto started = juce::Time::getCurrentTime();
-    std::cout << "\n" << halfName << " — " << runContext().toRawUTF8() << "\n"
-              << "       plans compared: " << planListText(runBounds(shape, lengthsOfL).total).toRawUTF8()
-              << "\n";
+    std::cout << "\n" << halfName << " — " << runContext().toRawUTF8()
+              << (mode == entangle::EngineMode::LiveIr
+                      ? juce::String::formatted(", mode 2 at L_ir=%d", irLength).toRawUTF8()
+                      : ", mode 1")
+              << "\n       plans compared: "
+              << planListText(runBounds(shape, lengthsOfL, mode, irLength).total).toRawUTF8() << "\n";
 
     for (std::size_t index = 0; index < acceptedLayouts().size(); ++index)
     {
-        const MatrixCell cell = matrixCellOf(acceptedLayouts()[index], shape);
-        const RunBounds bounds = runBounds(shape, lengthsOfL);
+        const MatrixCell cell = matrixCellOf(acceptedLayouts()[index], shape, nullptr, nullptr, mode,
+                                             irLength);
+        const RunBounds bounds = runBounds(shape, lengthsOfL, mode, irLength);
         std::cout << "       " << cell.name << " preflight: " << boundsText(bounds).toRawUTF8()
                   << (bounds.cleared ? " — cleared" : " — NOT CLEARED") << "\n";
-        checkInvariance(report, cell, bounds, static_cast<unsigned>(index));
+        if (withInvariance)
+            checkInvariance(report, cell, bounds, static_cast<unsigned>(index));
         if (withAnchor)
-            checkAnchor(report, cell, bounds);
+        {
+            if (mode == entangle::EngineMode::LiveIr)
+                checkLiveIrAnchor(report, cell, bounds);
+            else
+                checkAnchor(report, cell, bounds);
+        }
     }
 
     const double seconds = (juce::Time::getCurrentTime() - started).inSeconds();
@@ -734,6 +994,57 @@ TEST_CASE("cross product long: every callback plan and the absolute anchor at th
     CHECK(summary.decided == 12 + expectedAnchorLines());
     CHECK(summary.failed == 0);
     CHECK(summary.seconds < 20.0);
+}
+
+/* The mode axis: the same twelve triples and the same eight callback plans, with two dial choices different and
+   nothing else. That is the claim — a mode is a choice the *shell* makes, and what the cross product asserts is
+   about the callback plan, so the assertion has to survive the choice. §3.2's three things map onto the legs:
+   byte-identity across plans here, the landing and the exact silences in the absolute case below.
+
+   The quick half runs at the shortest `L_ir` on the dial so a mode-2 cell costs the same as a mode-1 one; the
+   long half runs the shipped pair, hop 128 with `L_ir` 16384, which is what a user of the plugin actually runs
+   and where a filter-position defect has somewhere to show. */
+TEST_CASE("cross product: every callback plan gives the same samples in mode 2 at the short L_ir")
+{
+    const auto summary = runHalf("cross product mode 2", kShortShape, kShortIrRunLengths, false,
+                                 entangle::EngineMode::LiveIr, kShortIrLength);
+    CHECK(summary.decided == 12);
+    CHECK(summary.failed == 0);
+    CHECK(summary.seconds < 1.0);
+}
+
+TEST_CASE("cross product: the twelve accepted triples answer in absolute terms in mode 2")
+{
+    const auto summary = runHalf("cross product mode 2 anchor", kShortShape, kShortIrRunLengths, true,
+                                 entangle::EngineMode::LiveIr, kShortIrLength, false);
+    CHECK(summary.decided == expectedLiveIrAnchorLines());
+    CHECK(summary.failed == 0);
+    CHECK(summary.seconds < 1.0);
+}
+
+TEST_CASE("cross product: four folded sidechain sources condition one kernel in mode 2")
+{
+    Report report;
+    const auto *layout = acceptedLayout(1, 4);
+    INFO("the harness table has no triple for (1,4,1)");
+    REQUIRE(layout != nullptr);
+    const MatrixCell cell = matrixCellOf(*layout, kShortShape, nullptr, nullptr,
+                                         entangle::EngineMode::LiveIr, kShortIrLength);
+    const bool passed = checkLiveIrFold(report, cell,
+                                        runBounds(kShortShape, kShortIrRunLengths,
+                                                  entangle::EngineMode::LiveIr, kShortIrLength));
+    INFO(runContext().toRawUTF8());
+    CHECK(passed);
+    CHECK(report.failed == 0);
+}
+
+TEST_CASE("cross product long: every callback plan and mode 2's landing at the shipped pair")
+{
+    const auto summary = runHalf("cross product long mode 2", kShippedShape, kLongIrRunLengths, true,
+                                 entangle::EngineMode::LiveIr, kShippedIrLength);
+    CHECK(summary.decided == 12 + expectedLiveIrAnchorLines());
+    CHECK(summary.failed == 0);
+    CHECK(summary.seconds < 10.0);
 }
 
 int main(int argc, char **argv)

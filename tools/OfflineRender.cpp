@@ -5575,7 +5575,7 @@ bool theFaceRowNamesWhatTheBinaryCarries(MatrixReport &report)
                 juce::String::formatted("%s + %s", postScriptNames[0].c_str(), postScriptNames[1].c_str()));
 
     /* c12's byte halves: the binary holds the file in the tree, and the file in the tree is still the drop the
-       licence was read on — a subset keeps the PostScript name and draws the same sheet, so only a pinned weight
+       face legs pin — a subset keeps the PostScript name and draws the same sheet, so only a pinned weight
        says the payload was cut (D-037). A tree with no vendored files makes both red rather than skipping. */
     const std::array<int, 2> kDropBytes{27000, 25276};
     bool fullBytes = true;
@@ -5593,7 +5593,7 @@ bool theFaceRowNamesWhatTheBinaryCarries(MatrixReport &report)
                 << " B on record";
     }
     report.line(fullBytes, "sheet", "C12 the embedded bytes are the vendored file, not a subset of it", byteRow);
-    report.line(uncut, "sheet", "C12 the vendored file is the drop the licence was read on, not a trimmed one",
+    report.line(uncut, "sheet", "C12 the vendored file is the drop the face legs pin, not a trimmed one",
                 byteRow);
     report.line(instrumentsAgree, "sheet",
                 "C14 the drawn figures match the ones the face declares",

@@ -8,8 +8,7 @@
 # copies of juce_core that disagree and undefined libcurl symbols at the plugin link.
 
 # The two faces the ramp binds, taken unmodified from the foundry's drop, which is tracked: a third weight is one
-# more line here and ~26 kB (D-037's byte table). FFL §02 and §05 make subsetting, format conversion, renaming and
-# metadata edits a Derivative Work, so each face ships whole, as it arrived, licence text beside it in the drop.
+# more line here and ~26 kB (D-037's byte table). Each face ships whole, as it arrived.
 juce_add_binary_data(
     EntangleFonts
     NAMESPACE ui

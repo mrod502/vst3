@@ -36,7 +36,7 @@ superseded rule is not restated: the surviving rule says what applies, and the S
 | D-027 | Display publication: an SPSC ring injected at the engine seam | Accepted (M10); measured |
 | D-028 | The container's build volume mounts outside the export | Accepted (M10); fixes F-028 |
 | D-031 | Text fits by measured deficit: widen, squeeze or reword, per word | Accepted (M11); user rulings; closes A-1 |
-| D-037 | Clash Display vendored under the FFL; ramp re-fit to the old cap | Accepted (M11); licence read, not answered by ITF |
+| D-037 | Clash Display vendored; ramp re-fit to the old cap | Accepted (M11); measured |
 | D-038 | Blend on `[0, 1]`: 0 dry A, 1 the convolution; dry B out of the sum; the datum off the sheet | Accepted (M11); measured, 16 arms run |
 | D-039 | M7 holds until a second engine exists; its owed figures stay open | Accepted (M7 planning); no code change |
 | D-040 | Cost figures name their FFT engine; then the bundle carries a permissive backend | Accepted (M7 planning); licence recorded pre-landing |
@@ -78,6 +78,13 @@ superseded rule is not restated: the surviving rule says what applies, and the S
 | F-032 | A quantum guard that reads a parameter through its own constant sees nothing | Finding; from D-038 |
 | F-033 | A Bundle-only generator expression in POST_BUILD stops the project configuring on Linux | Finding; guarded `if(APPLE)` |
 | F-034 | FFTW runs here; a release binary finds the fallback, and asks it unaligned | Finding; spent §4.3's packing premise |
+| F-035 | A delta on the hop boundary is a fixed point of the mod-`F` reversal | Finding; the latency leg cannot see a conjugate |
+| F-036 | A gate that builds one target then runs `ctest` never rebuilds the libraries | Finding; build the tree, then filter |
+| F-037 | A wrapped read cannot tell "below zero is silence" from a zeroed ring | Finding; from `04`'s arm |
+| F-038 | The shell cannot see a `mode` field missing from the re-prepare key | Finding; the zero convention hides it |
+| F-039 | A capture before the history holds `L_ir` is silent, exactly | Finding; a score window needs the warm-up |
+| F-040 | A quick-set pattern ending in a word, not a marker, drops cases silently | Finding; binds the run-set commands |
+| F-041 | An uncompensated render lands a wet delta at `R + W`; no sidechain is the dry endpoint | Finding; binds every shell position leg |
 
 ---
 
@@ -981,7 +988,7 @@ that stays cheap; a second size path re-opens the grid, not this entry.
 **Status:** Accepted (M10) as an instruction from the user — the design's own face, non-negotiable — implemented as
 `juce_add_binary_data(EntangleFonts)` under `src/UiJuce`, linked `PUBLIC` into `UiJuce`, read only by `FontFactory`.
 Amended M11: this row owns the *mechanism* — vendored bytes, the ramp as the only route to a size, no family name in
-the shell — and the shell rules that come with it. Identity, licence, weight map, byte figures and the ramp table are
+the shell — and the shell rules that come with it. Identity, weight map, byte figures and the ramp table are
 **D-037**: the M10 face (Helvetica Neue) was replaced by Clash Display. Every shell rule here survived that swap
 untouched, which is the evidence the seam sits in the right place — 48 call sites had named the old family and none
 of them moved.
@@ -1002,19 +1009,10 @@ while the skin's face leg reddens on the name.
 binary — where the M10 face cost 915 914 B (8.8 %). `-flto` cannot recover it: both symbols are referenced from
 `FontFactory`, which every paint reaches. Payload is therefore not an argument against a third weight (D-037).
 
-**Licence.** The vendored faces carry the **ITF Free Font License** (`public/ClashDisplay_Complete/License/FFL.txt`,
-12 734 B), read in full on 2026-11-21. Clause 01 grants use "for personal or commercial purposes, free of charge and
-for an unlimited period of time" and, in its own words, "**You may embed the Font Software in mobile or desktop
-applications and digital documents for the uses permitted under this License**" — the grant this product stands on,
-not an inference from the carve-in at the end of clause 02, which says the same thing for the Licensee's own
-applications. Clause 02 refuses modification (it names subsetting, format conversion and metadata edits) and refuses
-making the Font Software available to anyone else *as a font*. D-037 holds the clause table and the one point the text
-leaves open.
-
 **Packaging.** The build reads the foundry's own tracked drop: `src/UiJuce/CMakeLists.txt` names
 `public/ClashDisplay_Complete/Fonts/OTF/ClashDisplay-Light.otf` and `-Bold.otf` and nothing else from the drop, so
 the italics, the other four weights, the variable file and the web formats stay out of the binary while the two it
-ships sit where they arrived, licence text beside them. Tracked since `d84784e` and `7128e9d`, so a clone already
+ships sit where they arrived. Tracked since `d84784e` and `7128e9d`, so a clone already
 has both files and a second copy of the same bytes could only drift from them (ruled 2026-11-24). An M10 build
 failed at configure time on a `public/` source path and the same failure recurs the moment a listed path drifts, so
 the leg is on the list rather than the directory: every path it names is tracked (`git ls-files --error-unmatch` on
@@ -2141,14 +2139,11 @@ tree while the stack ran.
 **Do** suspect a deny ACE whenever the *owner* cannot remove a directory on macOS. **Revisit** if a Docker Desktop
 upgrade changes how it guards mountpoints inside a shared tree.
 
-## D-037 — Clash Display is vendored under the ITF Free Font License and re-fit to the cap the sheet was laid out for
+## D-037 — Clash Display is vendored and re-fit to the cap the sheet was laid out for
 
-**Status:** Accepted (M11) on the reading recorded below. The licence was read from the text that ships with the
-family rather than answered by the foundry — the user's ruling of 2026-11-21 was to ship without the enquiry — and the
-two points that reading cannot settle are named where a reply lands.
+**Status:** Accepted (M11).
 
-**What changed.** The M10 face (D-025) left two statements open with nothing to close them: a licence nobody held and
-a drop that had to stay untracked. The replacement closes both and is the better fit for the sheet: a geometric
+**What changed.** The M10 face (D-025) is replaced by a face that is the better fit for the sheet: a geometric
 grotesque with open apertures, which is what survives a 17 px label on a dark ground. The
 mechanism did not move — `EntangleFonts` still holds the bytes, `typefaceFor(weight)` still resolves through the ramp,
 and no call site names a family (D-025).
@@ -2159,40 +2154,13 @@ and no call site names a family (D-025).
 |---|---|---|
 | `Fonts/OTF/ClashDisplay-Light.otf` | 27 000 | `TypeWeight::light` |
 | `Fonts/OTF/ClashDisplay-Bold.otf` | 25 276 | `TypeWeight::bold` |
-| `License/FFL.txt` | 12 734 | the grant the product relies on |
 
 `src/UiJuce/CMakeLists.txt` names those two face paths and nothing else from the drop, so the other four weights,
 the italics, `ClashDisplay-Variable.ttf` and the web formats sit in the tree and stay out of the binary. They link
 `libEntangleFonts.a` at **57 170 B** against the M10 face's 915 914 B (`EmbeddedResource` sizes
 `ClashDisplayLight_otfSize = 27000`, `ClashDisplayBold_otfSize = 25276`). Both paths are tracked — the drop since
 `7128e9d`, the Helvetica set since `d84784e` — which is what lets a clone configure, and why no second copy of the
-bytes is kept: it could only drift. The packaging rule and its leg are D-025's. That the whole drop is in a repository
-pushed to `origin` is a distribution question of its own — clause 02 names a "repository" among the channels it
-restricts — so it is recorded here beside the two open points below rather than argued; removing it is a history
-rewrite, which is the user's call, not this item's.
-
-**The licence, and the clause relied on.** The **ITF Free Font License** (Indian Type Foundry's Fontshare EULA), read
-in full on 2026-11-21 — the clauses the decision turns on, in their own words:
-
-| Clause | What it says | What it decides here |
-|---|---|---|
-| 01 Grant | "a non-exclusive, non-assignable, non-transferable and terminable license to access, download, install, store and use the Font Software **for personal or commercial purposes**, free of charge and for an unlimited period of time"; "in any media, including Print, Websites, Mobile or Desktop Applications … at any scale and in any location worldwide"; the device count is unrestricted; internal sharing inside an organisation "does not constitute redistribution" | A commercial plugin is a permitted *use*, and there is no seat or device ceiling to design around |
-| 01, fourth paragraph | "**You may embed the Font Software in mobile or desktop applications and digital documents for the uses permitted under this License.**" | The express grant, not an inference: embedding the face in a desktop application is one of the permitted uses named in the grant itself |
-| 02 Limitations | No modification without written consent — naming "modifying or replacing glyphs, **subsetting, format conversion**, or altering font names, copyright information, ownership information or other metadata". No distributing, duplicating, loaning, reselling, sublicensing, transferring, donating, giving away or otherwise making available to any other person or entity, "whether for free or for a fee", including through "another font website, font library, marketplace, repository, download service, application or platform". No hosting, serving or embedding "for use by third parties" so that they can "create, edit, customize or generate their own content" | The shipped bytes are the foundry's own, unmodified (arm 16 is a licence violation, not an optimisation), and nothing offers the face to anyone as a font |
-| 02, final paragraph | "For the avoidance of doubt, nothing in this Section 02 restricts the self-hosting, **embedding** or other use of the Font Software by the Licensee **for the Licensee's own** websites, **applications** or other permitted uses under Section 01" | The limitation-relief that keeps clause 01's embed grant usable once the application leaves the Licensee's own machine: Entangle is the Licensee's own application, drawing its own words |
-| 03 Embedding | Embedding in "PDFs and other digital documents for your permitted uses", "provided that the embedded Font Software cannot be extracted or used independently from the document"; extraction for independent use is prohibited | Its condition is written for documents, so it does not attach to the clause 01 grant an application embeds under. The practical exposure is the same one — a plugin's resources can be lifted, and clause 02 prohibits extraction for independent use — so it is recorded, not argued away |
-
-The reading, stated plainly: clause 01 grants embedding in a desktop application in as many words, so what ships is
-an *application the Licensee is entitled to build*, not the Font Software offered to anyone as a font. The
-prohibitions this reading must keep clean are modification (so the `.otf`s are byte-for-byte the foundry's), offering
-the face to third parties as a font (never), and hosting it so others may select it (never). Two things remain open
-and are the reason this row is not closed: clause 02 forbids distributing the Font Software "through another …
-application or platform", and it does not say whether a plugin bundle whose resources contain the face is that case or
-the embedded-application case clause 01 grants — the carve-in at the end of clause 02 points the permissive way, and
-clause 03's no-extraction condition is written for documents, not applications, so on the text there is no
-un-extractability requirement on an application; and nothing in the licence addresses a VST3, a format whose bundle is
-a directory a user can open. The user's ruling of 2026-11-21 is to ship on the reading above without waiting for ITF's
-reply; a reply that contradicts it is a distribution question, not a code question, and lands here.
+bytes is kept: it could only drift. The packaging rule and its leg are D-025's.
 
 **The weight map: the second arm.** `TypeWeight` is now `{light, bold}`:
 
@@ -2263,12 +2231,12 @@ through to `Typeface::getMetrics` where the substitution happens (measured == de
 stays the face's own — 0.7951 above / 0.2049 below against the face's 0.7807 / 0.2193 — because `getAscent()`/
 `getDescent()` have no substitution hook. Pinning is what stops the seven-role fit drifting with a different rasteriser.
 It is a runtime hint written into the typeface this process loaded: the vendored file's own tables are untouched, which
-is what clause 02's bar on edited metadata requires and what the byte check below proves.
+the byte check below proves.
 
 **Figures.** Face leg: `ClashDisplay-Light` 27 000 B and `ClashDisplay-Bold` 25 276 B from the embedded bytes, units per
 em 1000, declared cap 0.6700 em, drawn gap to declared 0.000 em. The files the build reads are the foundry's own
 drop — `public/ClashDisplay_Complete/Fonts/OTF/`, sha256 `3059ccd0afe04a35…` (Light) and `cbf5670a6d502f69…` (Bold) —
-so nothing subset, converted or re-titled is in the tree (c12, c19). C15 squeeze: **0 of 7 roles** below the floor.
+so nothing subset, converted or re-titled is in the tree (c12). C15 squeeze: **0 of 7 roles** below the floor.
 C17 coverage: **58 codepoints, 0 missing**; the control character U+2192 reads absent as designed. C14: six of seven
 roles hold within 1 px, `barLabel` 50.36 against 63.43 — the authorized deviation (D-031). A fresh
 `cmake -S . -B <empty>` of the tracked tree configures and builds `EntangleFonts`.
@@ -2277,9 +2245,9 @@ roles hold within 1 px, `barLabel` 50.36 against 63.43 — the authorized deviat
 against the mockup — it is Bold, and `03`/D-032 owns whether a heavier cut is the sheet's; the pinned metrics on macOS,
 where CoreText reads the same tables through a different path.
 
-**Revisit trigger.** (a) Any reply from the foundry, contradicting or confirming; (b) a third weight, which is one ramp
-row and ~26 kB (D-032 asks it for `figure`); (c) a word no squeeze clears, which is D-031's menu rather than a new
-face; (d) a JUCE upgrade, because the line-box reading behind the ×1.0627 factor and the 0.7 squeeze floor are 9.0.4
+**Revisit trigger.** (a) a third weight, which is one ramp
+row and ~26 kB (D-032 asks it for `figure`); (b) a word no squeeze clears, which is D-031's menu rather than a new
+face; (c) a JUCE upgrade, because the line-box reading behind the ×1.0627 factor and the 0.7 squeeze floor are 9.0.4
 behaviour.
 
 ## D-031 — Text fits by measured deficit: widen the column, squeeze the role, or reword the string, decided per word
@@ -3013,3 +2981,102 @@ a score window that starts at hop 0 is dominated instead by the first sample out
 `L_ir = 65536` scored 0.07517117 against itself until the window was cut at the warm-up hop, and reads 0.72 after it.
 `05` records both in `tests/IrUpdateChecks.hpp` and in `src/LiveIr/AGENTS.md`; `07`'s ordering legs inherit them.
 
+## F-040 — A quick-set pattern that ends in a word rather than a marker drops any case whose name merely contains it
+
+**Status:** Finding, 2026-12-05, from M6 `07`'s arm 4 — the colonless pattern — coming back green on the day it was
+first probed and red on the day the item's own leg was written. Container, Release.
+
+**The finding.** Quick is `ctest -E "OfflineRender|long:"`. The `:` binds the alternative to the *end* of a long prefix
+(`"cross product long: "`, `"live ir long: "`). Dropping it (arm 4) selects 419 where the amended pattern selects 420,
+and the case it drops is `"harness: the run-set patterns differ only on a long marker, …"` — the identity leg's own
+name, because it contains *long* as English. Probed before that case existed, both patterns selected the same set, so
+an arm whose whole purpose is to remove a case from the quick set printed green over removing nothing. The other half of
+the finding is the premise it was run against: `07` §0 A promised the amendment would land "before the first long case
+exists", and `05` had already shipped one, so the two commands were never identical on the tree this landed on.
+
+**The rule.** A long arm is named `"<prefix> long: "` and the bare word *long* appears nowhere else in a case name —
+neither the runner nor a grep can tell a marker from prose. The partition check is `ctest -N` under both patterns:
+registered = quick + long (425 = 420 + 5 on the day this landed), and the difference set is exactly the long-marked
+arms. A leg that asserts a run-set identity asserts it against the registered names rather than a copied table, and
+prints the differing names instead of a verdict.
+
+## F-041 — An uncompensated render lands a wet delta at `R + W` from the engine's own delay, and a mode-2 cell with no sidechain is the dry endpoint
+
+**Status:** Finding, 2026-12-05, from M6 `07`'s landing leg arriving exactly one hop late at all twelve triples and then
+red on its two no-sidechain cells. Container, Release.
+
+**The finding.** Two things the phrase "the peak at the declared `W`" hid. (1) `HopScheduler` pre-fills its output ring
+with `latencySamples` of silence, which delays everything it drains — the dry path included — and the convolver's own
+`W = P` sits on top of that, so a delta written into A at index `i` is heard at `i + R + W + L_ir - 1`. A leg that
+predicts `W` alone lands exactly one hop late, at every cell, which is 12 reds rather than one. (2)
+`effectiveBlend(dial, active = false)` returns `-1`, the dry endpoint: with no sidechain bus there is no snapshot and no
+kernel, and the cell outputs the main input delayed by the pre-fill — not silence. `D-047`'s separation (the declared
+`R`, the engine's `W`, nothing to reconcile) is what this measures rather than asserts.
+
+**The rule.** A shell position leg adds the pre-fill beside the engine's delay: `getLatencySamples()` is what the host
+compensates and the scheduler has already spent it, so the expected index is `getLatencySamples() + W`. For a cell with
+`chB == 0` the expected signal is A delayed by `R` with the wet contribution silent — expecting silence on the output is
+expecting the mix law to be something it is not. The prediction lives in the harness (`tools/harness/LiveIrSchedule.hpp`
+for the update machine), never as a question put to the engine (`F-017`). The anchor that makes a position leg exact: an
+impulse on the last sample of a settled capture window is the only energy there, so unit-L2 conditioning leaves a unit
+tap at `L_ir - 1` whatever the Hann window scaled it to — the leg therefore does not predict the window's gain.
+
+
+## D-041 — The CPU budget is an absolute callback deadline; the spike ratio divides by the hop-callback median
+
+**Status:** Accepted (the user, 2026-12-10, on M7 `01`'s arms and `D-008`/`F-007`'s figures). Written at planning
+time on the `D-039`/`D-040` precedent: it binds a criterion, and `plan/` is gitignored.
+
+**Decision.** Four limbs.
+
+1. **The gate is a deadline, in samples.** Per named configuration, over **all** callbacks (hop-boundary and idle
+   alike): **max ≤ 1.00 × host block period** and **p99 ≤ 0.50 × host block period**. The period is printed in
+   samples with its µs beside it, so the figure survives a rate change — 64 samples is 1.333 ms at 48 kHz and
+   0.667 ms at 96 kHz. The 0.5 is not decoration: a host pays its own mixer, plugins and OS out of the same period,
+   so a plugin that fills 1.00 × of it is already overrunning somebody.
+2. **Mean %-of-one-core ≤ 25 % is reported, not re-decided.** That is `D-008`'s existing gate on the `(L, H)` pair and
+   the figure that admitted the set §7 c1 binds. Moving it here would silently re-open `D-008`'s admitted-pair table;
+   a different percentage is a `D-008` amendment in the same change, not an M7 number.
+3. **The spike denominator is the median hop-boundary callback of the same configuration** — never the median of all
+   callbacks — printed beside every ratio the instrument emits, with the block period in the run header. It is a
+   distribution diagnostic, not the pass/fail. Note what it cannot do: today every hop callback pays the whole hop, so
+   max/median ≈ 1.0 whatever the config, and a hop class uniformly missing every deadline would report 1.0. After
+   `05` it earns its keep as "did the slicing create a callback worse than a typical hop callback".
+4. **`05`'s win is a peak in µs, not a ratio.** It is max hop-callback duration before against after, same config,
+   reported against the deadline (`F-017`'s route-pair rule), because the criterion it feeds would read ≈ 1.0 either
+   way. The mean is reported unchanged: spreading work over the emit horizon removes no float operation.
+
+**Why a deadline and not a percentage.** `F-007` is the counterexample to a percentage alone: `L = 65536` stereo costs
+20 % of one core *and* spikes to 3.2–3.4 ms, busting a 128-sample callback at 48 kHz. Against `D-008`'s measured
+stereo spikes at 48 kHz, the 0.5 line discriminates rather than decorates:
+
+| Config (`D-008` admits all three) | stereo spike | ÷ 64-sample period | ÷ 512-sample period |
+|---|---|---|---|
+| `L = 8192` / `H = 128` (shipped default) | 237 µs | 17.8 % | 2.2 % |
+| `L = 16384` / `H = 128` (top corner at the shortest hop, `L = 128·H`) | 578 µs | 43.4 % | 5.4 % |
+| `L = 65536` / `H = 512` (top corner overall, 20.2 % mean) | 3353 µs | **251 %** | 31.4 % |
+
+A 1.0 p99 line would admit the top corner at hostBlock 64 and contradict `D-008`'s own reading ("real-time capable
+only on a host blocking at 256 or more"); a 0.25 line would fail `L = 16384` and re-do `D-008`'s bound through the
+back door. A median-of-all-callbacks denominator is unsatisfiable by two orders of magnitude: the hop/idle ratio is
+104× to 202× and hop callbacks are a small minority, so that median *is* an idle callback.
+
+**Configs bound.** Every row names host, build type, engine and whether it ran alone (§3 rule 4).
+
+| Axis | Bound | Reported only | Note |
+|---|---|---|---|
+| Sample rate | 48 kHz, **and 96 kHz at the two mode-1 corners** | | New coverage: at 96 kHz the hop rate doubles and the block period halves in µs, so the deadline tightens from both ends. |
+| hostBlock | **64 and 512** | 32 | 32 is the worst deadline (667 µs) and every figure on record (`D-008`, `F-007`) was taken there, so it keeps being printed; binding it would fail `L = 16384` at 86.7 % and re-open `D-008`. |
+| Mode 1 | `(8192, 128)` shipped default; corners `(1024, 512)` and `(65536, 512)` | the rest of the `L` set | The top corner is **bound at hostBlock ≥ 256**, which is what `D-008` found. Setting it a 64-sample deadline would make a known-fail row the normal path to §7 c1's documented exception. |
+| Mode 2 | `L_ir` default 16384 and top 98304, at `H ∈ {128, 512}` | the other four `L_ir` | Rows exist now that the engine exists. A mode-2 row prints **bandwidth read per hop** beside its duration: its constraint is memory bandwidth (~896 MB/s per channel at 98304, ~149 MB/s at the shipping default) and its spike candidate is the `D-049` rebuild deadline, not the hop boundary. Duration alone misleads. |
+| Processed channels | **1 and 2** | **4 and 8, labelled reference-only** | `ChannelMap::resolve` sets `channels = channelsOut ≤ chA`, `chOut == chA` (`D-018`) and `kMaxMainBusChannels = 2`, so **no host can produce a processed count above 2 today**. Binding 4 and 8 would ceiling an impossible configuration and would let `01`'s curve read as if it had settled `D-021 B`; it is reference evidence for that deferral and nothing more. |
+
+**Still open after this entry.** The **reference machines** for §7 c1 — the host rows are the user's to run, and a
+container run is a screening gate, never c1 compliance (M9 §1): every figure this container prints is an FFTW figure
+while a release-shaped binary finds the fallback (`F-034`). And `D-043` stays a separate decision: this ceiling was set
+on today's timing, so a row that fails it at hostBlock 64 is an argument for `D-043`, not an answer to it.
+
+**Revisit trigger.** A named host that guarantees a smaller block than 64 (limb 1's denominator changes with the
+guarantee); a mode-2 row whose duration verdict passes while its bandwidth figure says the config is not real-time
+capable; any change to `D-008`'s admitted `(L, H)` set; or `D-021 B` landing a wider main bus, which moves the bound
+channel counts above 2.

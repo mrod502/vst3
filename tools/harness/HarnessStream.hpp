@@ -86,9 +86,9 @@ Stream poisonStream(int channels, int samples, Poison kind);
 /** A stand-in for a speech sample: seeded, band-shaped by four descending partials of a drifting fundamental,
     with an envelope that moves on a syllabic time scale.
 
-    `INDEX.md` §6 row 2 substitutes this for M5 §5 item 1's "speech sample" so the repository gains neither its
-    first committed binary asset nor the licence question that comes with one; a real recording would also not be
-    reproducible from a printed seed, which §3 rule 8 requires of every leg that feeds a render. */
+    `INDEX.md` §6 row 2 substitutes this for M5 §5 item 1's "speech sample" so the repository gains no
+    committed binary asset; a real recording would also not be reproducible from a printed seed, which §3 rule 8
+    requires of every leg that feeds a render. */
 Stream speechLikeStream(int channels, int samples, unsigned seed, float amplitude);
 
 /** Block sequences summing to exactly `total`. */

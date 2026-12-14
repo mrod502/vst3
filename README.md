@@ -72,7 +72,7 @@ juce/       the JUCE submodule
 | If you want to… | Read |
 |---|---|
 | Work on the code | [`AGENTS.md`](AGENTS.md), then the `AGENTS.md` in the package you are in |
-| Know why a number is what it is | [`docs/decisions.md`](docs/decisions.md) |
+| Know what is decided but not yet done | [`docs/decisions.md`](docs/decisions.md) |
 | Check how a real DAW behaves with it | [`docs/host-layout-matrix.md`](docs/host-layout-matrix.md) |
 | Plan or pick up milestone work | `plan/` (kept out of version control until it stabilises) |
 

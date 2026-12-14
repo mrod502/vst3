@@ -50,12 +50,12 @@ editor's behaviour are documented in `src/Entangle/AGENTS.md`.
 | **Concise** | Rambling, restated context, prose that says the same thing twice. Communicate as densely as the information allows. |
 | **Structured** | One big blob. Global rules and product facts live here; everything else lives in the package doc that owns it, indexed from §3. |
 | **Clean** | A kept-incorrect statement next to a "correction". When a statement changes, **replace** it: only the correct version survives, unmarked. |
-| **Focused** | Over-detail. Docs carry critical information and usage instructions; rationale, measured campaigns and history go to `docs/decisions.md`. |
+| **Focused** | Over-detail. Docs carry critical information and usage instructions; landed rationale and measured history live in git, pending decisions in `docs/decisions.md`. |
 | **Intuitive** | Technobabble in human-facing docs. `README.md` uses tables and diagrams; jargon is for code and the decision log. |
 
 **Write it in the right place.** Package contract, invariants, build/test → that package's `AGENTS.md`.
-Why a number is what it is, what was measured, what was rejected → `docs/decisions.md`. Milestone work
-state → `plan/`. A doc that starts narrating a campaign has outgrown itself.
+Why a number is what it is, what was measured → git history and the package doc. What is decided but not yet
+done → `docs/decisions.md`. Milestone work state → `plan/`. A doc that starts narrating a campaign has outgrown itself.
 
 ### Style guidelines — blocking for code we maintain
 
@@ -108,7 +108,7 @@ Read the package doc before working in that directory.
 | `src/UiJuce/AGENTS.md` | `ui::Theme`, `FontFactory`, the five kit controls, the two display panels |
 | `src/Entangle/AGENTS.md` | the plugin shell: processor, editor, `EngineChain` |
 | `tools/AGENTS.md` | harness libraries, `OfflineRender`, the Catch2 shell programs, measurement instruments |
-| `docs/decisions.md` | every decision (D-xxx) and finding (F-xxx) that constrains future work |
+| `docs/decisions.md` | pending decisions, refusals with live reopen triggers, and open obligations; landed D-xxx/F-xxx history is in git |
 | `docs/host-layout-matrix.md` | host-behaviour rows to be filled from a real DAW |
 | `README.md` | human-facing product page |
 | `DOCKER_SETUP.md` | the dev container: how the host Pi config is seeded in, and the mounts/limits a replica needs |

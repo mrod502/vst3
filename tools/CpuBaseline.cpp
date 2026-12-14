@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
@@ -106,8 +107,8 @@ std::vector<float> makeNoise(std::size_t samples, unsigned seed)
 std::unique_ptr<Measured> measure(const Row& row, int hopCount,
                                   const grain::TransformFactory& factory)
 {
-    if (engine::ChannelMap::resolve(row.chA, row.chB, row.chOut).status
-        != engine::ChannelMapStatus::ok)
+    const auto resolved = engine::ChannelMap::resolve(row.chA, row.chB, row.chOut);
+    if (resolved.status != engine::ChannelMapStatus::ok)
         return nullptr;
     const int warmupHops = std::max(2, static_cast<int>(0.2 * row.rate / row.hop));
     const long callbacks = (static_cast<long>(hopCount) + warmupHops) * row.hop / row.hostBlock + 1;
@@ -154,7 +155,7 @@ std::unique_ptr<Measured> measure(const Row& row, int hopCount,
     config.channels = row.chA;
     config.sidechainChannels = row.chB;
     config.maxHostBlock = row.hostBlock;
-    config.map = engine::ChannelMap::resolve(row.chA, row.chB, row.chOut).map;
+    config.map = resolved.map;
 
     engine::HopScheduler scheduler(*engine);
     scheduler.prepare(config);
@@ -213,10 +214,25 @@ std::unique_ptr<Measured> measure(const Row& row, int hopCount,
         out->windowHops = liveIr->updateWindowHops();
     }
 
-    for (int channel = 0; channel < row.chA; ++channel)
-        aPtrs[static_cast<std::size_t>(channel)] = a[static_cast<std::size_t>(channel)].data();
-    for (int channel = 0; channel < row.chB; ++channel)
-        bPtrs[static_cast<std::size_t>(channel)] = b[static_cast<std::size_t>(channel)].data();
+    /* processHop indexes its pointer arrays by processed slot, the way HopScheduler builds hopA and
+       hopB: a shared or consolidated or silent B slot has no entry in the source-width pointer set,
+       and handing the engine the source arrays reads past them at (2, 1, 2). */
+    std::vector<float> zeros(static_cast<std::size_t>(row.hop), 0.0f);
+    std::vector<const float*> workA(static_cast<std::size_t>(row.chOut));
+    std::vector<const float*> workB(static_cast<std::size_t>(row.chOut));
+    for (int slot = 0; slot < row.chOut; ++slot)
+    {
+        workA[static_cast<std::size_t>(slot)] = a[static_cast<std::size_t>(resolved.map.a[slot])].data();
+        const std::uint16_t source = resolved.map.b[slot];
+        const float* slotB = nullptr;
+        if (source == engine::kSilentSource)
+            slotB = zeros.data();
+        else if (source == engine::kConsolidatedSource)
+            slotB = b[0].data();
+        else
+            slotB = b[static_cast<std::size_t>(source)].data();
+        workB[static_cast<std::size_t>(slot)] = slotB;
+    }
     for (int channel = 0; channel < row.chOut; ++channel)
         outPtrs[static_cast<std::size_t>(channel)] =
             outs[static_cast<std::size_t>(channel)].data();
@@ -224,7 +240,7 @@ std::unique_ptr<Measured> measure(const Row& row, int hopCount,
     for (int k = 0; k < workRuns; ++k)
     {
         const auto start = Clock::now();
-        engine->processHop(aPtrs.data(), bPtrs.data(), outPtrs.data(), row.chOut);
+        engine->processHop(workA.data(), workB.data(), outPtrs.data(), row.chOut);
         out->workUs.push_back(
             std::chrono::duration<double, std::micro>(Clock::now() - start).count());
     }
@@ -280,8 +296,8 @@ void printSlopes(const std::vector<SlopeEntry>& entries)
         {
             if (other.row.mode == entry.row.mode && other.row.rate == entry.row.rate
                 && other.row.length == entry.row.length && other.row.hop == entry.row.hop
-                && other.row.hostBlock == entry.row.hostBlock && other.row.chA == entry.row.chA
-                && other.row.chB == entry.row.chB && other.row.chOut < entry.row.chOut)
+                && other.row.hostBlock == entry.row.hostBlock && other.row.chOut < entry.row.chOut
+                && entry.row.chA == entry.row.chOut && other.row.chA == other.row.chOut)
                 base = base == nullptr || other.row.chOut > base->row.chOut ? &other : base;
         }
         if (base == nullptr)
@@ -354,7 +370,7 @@ std::vector<Row> sweepRows(bool quick)
     return rows;
 }
 
-void printHeader(bool quick, const fft::JuceFft& probe)
+void printHeader(const char* arm, const fft::JuceFft& probe)
 {
     const auto identity = probe.engineIdentity();
     const char* arch =
@@ -387,7 +403,7 @@ void printHeader(bool quick, const fft::JuceFft& probe)
 #else
                 "NDEBUG unset (asserts live)",
 #endif
-                quick ? "quick" : "long",
+                arm,
                 std::getenv("ENTANGLE_RUN_ALONE") != nullptr ? "yes" : "no");
     std::printf("engine: %s | method: %s | object: %s | symbol: %s\n", identity.name,
                 identity.method, identity.soname, identity.symbol);
@@ -397,6 +413,84 @@ void printHeader(bool quick, const fft::JuceFft& probe)
     std::printf("deadline: max <= 1.00x and p99 <= 0.50x the host block period, over all callbacks;"
                 " ratio denominator: the median hop-boundary callback of the same row (D-041)\n\n");
 }
+
+#if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+/** The M7 01 stage split: per-hop cost of each stage group against the directly measured hop, at
+    the shipped default and the two corners D-008 admits. Driven straight through processHop on
+    stereo noise, the same seam the sweep's "processHop alone" rows use. */
+void stageTable(const grain::TransformFactory& factory)
+{
+    struct StageConfig
+    {
+        int length;
+        int hop;
+        const char* what;
+    };
+    const StageConfig configs[] = {
+        {8192, 128, "shipped default"},
+        {1024, 512, "short corner (D-008)"},
+        {65536, 512, "top corner (D-008)"}};
+    const int hopCount = 200;
+
+    std::printf("stage split: stereo (2,2,2), %d processHop calls per config, instrumented build\n",
+                hopCount);
+    std::printf("denormals: no FTZ in this console — the plugin's ScopedNoDenormals lives in the\n"
+                "           shell's processBlock; the ±0.25 noise inputs make no denormal cost here.\n\n");
+    for (const StageConfig& config : configs)
+    {
+        engine::EngineConfig engineConfig;
+        engineConfig.sampleRate = 48000.0;
+        engineConfig.hop = config.hop;
+        engineConfig.maxChannels = 2;
+        engineConfig.latencySamples = config.hop;
+        engineConfig.grainLength = config.length;
+        grain::GrainConvolutionEngine engine(factory);
+        engine.prepare(engineConfig);
+
+        std::vector<float> inA = makeNoise(static_cast<std::size_t>(config.hop), 4242U);
+        std::vector<float> inB = makeNoise(static_cast<std::size_t>(config.hop), 909U);
+        std::vector<float> out0(static_cast<std::size_t>(config.hop), 0.0f);
+        std::vector<float> out1(static_cast<std::size_t>(config.hop), 0.0f);
+        std::vector<const float*> in {inA.data(), inB.data()};
+        std::vector<const float*> b {inB.data(), inA.data()};
+        std::vector<float*> out {out0.data(), out1.data()};
+
+        double hopUs = 0.0;
+        for (int k = 0; k < hopCount; ++k)
+        {
+            const auto start = Clock::now();
+            engine.processHop(in.data(), b.data(), out.data(), 2);
+            hopUs += std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+        }
+        const auto counters = engine.stageCounters();
+        const double divisor = static_cast<double>(counters.hopCalls);
+        hopUs /= divisor;
+        const double stages[6] = {counters.pushNs, counters.extractNs, counters.forwardNs,
+                                  counters.multiplyNs, counters.inverseNs, counters.olaNs};
+        const char* names[6] = {"push (2 x hop)", "extract+pad (2)", "forwards (2)", "multiply",
+                                "inverse", "overlap-add"};
+        double sum = 0.0;
+        std::printf("%s: L=%d H=%d F=%d\n", config.what, config.length, config.hop,
+                    engine.transformSize());
+        for (int s = 0; s < 6; ++s)
+        {
+            const double us = stages[s] / divisor * 1e-3;
+            sum += us;
+            std::printf("    %-18s %9.2f us/hop  %5.1f%%\n", names[s], us, 100.0 * us / hopUs);
+        }
+        const double delta = (sum - hopUs) / hopUs * 100.0;
+        std::printf("    %-18s %9.2f us/hop\n", "sum", sum);
+        std::printf("    %-18s %9.2f us/hop  sum-minus-direct %+0.1f%%  %s the 10%% bound\n\n",
+                    "processHop", hopUs, delta, std::abs(delta) <= 10.0 ? "within" : "OUTSIDE");
+    }
+}
+#else
+void stageTable(const grain::TransformFactory&)
+{
+    std::printf("stage timers compiled OFF: reconfigure with -DENTANGLE_GRAIN_STAGE_TIMERS=ON,\n"
+                "rebuild CpuBaseline, and rerun `CpuBaseline stages` for the M7 01 split.\n");
+}
+#endif
 
 void axisCheck(const std::vector<SlopeEntry>& entries)
 {
@@ -420,12 +514,45 @@ void axisCheck(const std::vector<SlopeEntry>& entries)
 
 int main(int argc, char** argv)
 {
-    const bool quick = argc < 2 || std::string_view(argv[1]) != "long";
-    const int hopCount = quick ? 800 : 3000;
+    const std::string_view arg = argc < 2 ? "quick" : std::string_view(argv[1]);
     const JuceFactory factory;
     const fft::JuceFft probe(4096);
 
-    printHeader(quick, probe);
+    if (arg == "row" && argc >= 3)
+    {
+        const auto rows = sweepRows(true);
+        const int index = std::atoi(argv[2]);
+        if (index < 0 || static_cast<std::size_t>(index) >= rows.size())
+        {
+            std::printf("row %d outside 0..%zu\n", index, rows.size() - 1);
+            return 2;
+        }
+        const Row& row = rows[static_cast<std::size_t>(index)];
+        std::printf("row %d: m%d %gk L=%d H=%d (%d,%d,%d) block=%d\n", index, row.mode, row.rate,
+                    row.length, row.hop, row.chA, row.chB, row.chOut, row.hostBlock);
+        const auto resolved = engine::ChannelMap::resolve(row.chA, row.chB, row.chOut);
+        std::printf("resolve: status=%d channels=%d a0=%u b0=%u\n", static_cast<int>(resolved.status),
+                    resolved.map.channels, resolved.map.a[0], resolved.map.b[0]);
+        const std::unique_ptr<Measured> measured = measure(row, 60, factory);
+        if (measured == nullptr)
+        {
+            std::printf("REFUSED by the channel rule\n");
+            return 2;
+        }
+        printRow(row, *measured);
+        return 0;
+    }
+
+    if (arg == "stages")
+    {
+        printHeader("stages", probe);
+        stageTable(factory);
+        return 0;
+    }
+
+    const bool quick = arg != "long";
+    const int hopCount = quick ? 800 : 3000;
+    printHeader(quick ? "quick" : "long", probe);
     std::printf("%d hops per row\n\n", hopCount);
 
     std::vector<SlopeEntry> entries;

@@ -71,6 +71,26 @@ public:
     /** F, the transform size derived from L. */
     int transformSize() const noexcept { return sizeFValue; }
 
+#if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+    /** Cumulative processHop stage time in nanoseconds, summed over the channels each hop call
+        processed, and the number of hop calls. Compiled only with ENTANGLE_GRAIN_STAGE_TIMERS=ON
+        (instrument builds); the clock reads land inside the hop, so figures from such a build are
+        labelled instrumented. */
+    struct StageCounters
+    {
+        double pushNs = 0.0;
+        double extractNs = 0.0;
+        double forwardNs = 0.0;
+        double multiplyNs = 0.0;
+        double inverseNs = 0.0;
+        double olaNs = 0.0;
+        std::uint64_t hopCalls = 0;
+    };
+
+    StageCounters stageCounters() const noexcept { return stageTimes; }
+    void clearStageCounters() noexcept { stageTimes = {}; }
+#endif
+
 private:
     const TransformFactory* transformFactory; ///< non-owning borrow
     std::unique_ptr<fft::IFft> transform;
@@ -100,5 +120,9 @@ private:
     std::vector<float> spectrumB;
     std::vector<float> spectrumProduct;
     std::vector<float> impulse;
+
+#if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+    StageCounters stageTimes;
+#endif
 };
 }

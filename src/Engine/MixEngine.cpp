@@ -90,8 +90,7 @@ void MixEngine::reset()
 
 int MixEngine::latencySamples() const
 {
-    //return inner->latencySamples();
-    return 0;
+    return inner->latencySamples();
 }
 
 int MixEngine::wetDelaySamples() const

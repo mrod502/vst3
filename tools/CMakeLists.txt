@@ -52,6 +52,16 @@ endif()
 add_executable(CpuBaseline CpuBaseline.cpp)
 target_link_libraries(CpuBaseline PRIVATE Grain Engine Fft FftJuce LiveIr)
 
+# M7 02's candidate bench: the vendored backend shapes against the engine the machine provides, in
+# IFft shape at the shipped F set, with the allocation count of one forward+inverse pair beside each
+# figure. Plain console app, not in CTest, on CpuBaseline's stated grounds; the watch is armed so the
+# allocation claims are measured, with a live control allocation printed by the program itself (F-019).
+# The pocketfft include is the root submodule — the source is pinned there by the user, not fetched.
+add_executable(FftBackendBench FftBackendBench.cpp)
+target_include_directories(FftBackendBench PRIVATE ${CMAKE_SOURCE_DIR}/pocketfft)
+target_link_libraries(FftBackendBench PRIVATE Fft FftJuce)
+entangle_enable_alloc_watch(FftBackendBench)
+
 # The M4 item-04 prepare-time footprint instrument: it counts live bytes through a replaced global
 # operator new, so it cannot join OfflineRender (which must stay free of that hook) or any of the Engine
 # test binaries, and it is deliberately not registered with CTest on CpuBaseline's stated grounds — a

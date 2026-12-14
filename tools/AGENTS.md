@@ -13,8 +13,9 @@ Harnesses, test programs and measurement instruments. Nothing here ships.
 | `ModeTests` | Catch2, in CTest | `"mode: "` cases — the engine axis as a host meets it: the mode and IR-length dials, the re-prepare they defer (flushed with `handleUpdateNowIfNeeded`, never a wait), the latency a switch must not move, the dry endpoint under the live-IR engine, the parameter positions a saved preset addresses and their by-id round trip, and the dropout table D-048 owes |
 | `UiProbe` | Catch2, in CTest | `"ui: probe: "` — the kit's and the display panels' pixels, sampled from an offscreen `paintEntireComponent` |
 | `UiAllocTests` | Catch2, in CTest | `"ui: alloc: "` — allocations inside one paint, as equalities against the same drawing without the kit |
-| `CpuBaseline` | console app, **not** in CTest | per-callback cost figures |
-| `PrepareFootprint` | console app, **not** in CTest | live bytes per configuration, printed after a host/build-type line |
+| `CpuBaseline` | console app, **not** in CTest | per-callback cost figures with `D-041` deadline verdicts: sweep over processed {1,2,4,8} × hostBlock {32,64,512} × both modes (`quick`/`long` arms), `stages` for the `F-042` stage split (needs `-DENTANGLE_GRAIN_STAGE_TIMERS=ON`), `row N` to run one sweep row alone. First lines name host/build/engine; the engine is `fft::JuceFft::engineIdentity()`, forced to `JUCE fallback` by a stub library — `mkdir -p build/<cfg>/fft-stub && cc -shared -o build/<cfg>/fft-stub/libfftw3f.so -xc /dev/null && LD_LIBRARY_PATH=build/<cfg>/fft-stub tools/CpuBaseline` |
+| `PrepareFootprint` | console app, **not** in CTest | live bytes per configuration, printed after a host/build-type/engine line |
+| `FftBackendBench` | console app, **not** in CTest | `02`'s candidate ladder: `JuceFft` vs pocketfft free `r2c`/`c2r` vs a held `pocketfft_r` plan restated in `IFft` shape, at the shipped `F` set, each row carrying µs/exec, the allocation count of one `forward`+`inverse` pair (`EntangleAllocWatch`, with a runtime-sized control allocation printed first — a fixed-size pair is elided, `F-019`), and the worst relative delta against the baseline engine. The watch sees `operator new` only; what the held-plan `exec` does through the vendor's own allocator it cannot (`F-044`) — the stub-library arm of `CpuBaseline`'s recipe turns the baseline into the fallback |
 
 ## Rules
 

@@ -182,7 +182,13 @@ void reportEnvironment()
 #else
     std::cout << ", ENTANGLE_ASSERTS=OFF for this target";
 #endif
-    std::cout << "\n\n";
+
+    /* D-040: a figure without its engine is not evidence — the identity probe of the object that
+       will run the transforms, cached at construction (prepare side, takes the loader lock). */
+    const fft::JuceFft probe(4096);
+    const auto identity = probe.engineIdentity();
+    std::cout << "\nengine: " << identity.name << " | method: " << identity.method << " | object: "
+              << identity.soname << " | symbol: " << identity.symbol << "\n\n";
 }
 
 void reportRingFloor()

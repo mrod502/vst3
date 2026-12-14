@@ -4,8 +4,10 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <random>
 #include <vector>
@@ -170,4 +172,22 @@ TEST_CASE("Dft inverse ignores the DC and Nyquist imaginary slots", "[dft]")
 
     for (int n = 0; n < size; ++n)
         CHECK(outA[n] == outB[n]);
+}
+
+TEST_CASE("Dft inverse of the zero signal is exactly +0 everywhere", "[dft]")
+{
+    /* Item 04's silent-layout arm skips the transforms when the resolved map carries no live
+       sidechain; that is exact arithmetic only if a zero half-spectrum inverts to all +0.0f bits. */
+    for (const int size : {64, 256, 4096})
+    {
+        const fft::Dft dft(size);
+        std::vector<float> bins(static_cast<std::size_t>(size) + 2, 0.0f);
+        std::vector<float> out(static_cast<std::size_t>(size), -1.0f);
+        dft.inverse(bins.data(), out.data());
+        for (std::size_t i = 0; i < out.size(); ++i)
+        {
+            INFO("F=" << size << " i=" << i);
+            CHECK(std::bit_cast<std::uint32_t>(out[i]) == 0x00000000U);
+        }
+    }
 }

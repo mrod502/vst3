@@ -3,6 +3,10 @@
 #include <cassert>
 #include <stdexcept>
 
+#if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+#include <chrono>
+#endif
+
 namespace grain
 {
 namespace
@@ -14,6 +18,15 @@ int nextPowerOfTwoAtLeast(int value) noexcept
         size <<= 1;
     return size;
 }
+
+#if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+using StageClock = std::chrono::steady_clock;
+
+double nsSince(StageClock::time_point start) noexcept
+{
+    return std::chrono::duration<double, std::nano>(StageClock::now() - start).count();
+}
+#endif
 }
 
 GrainConvolutionEngine::GrainConvolutionEngine(const TransformFactory& factory) noexcept
@@ -85,18 +98,45 @@ void GrainConvolutionEngine::processHop(const float* const* a, const float* cons
     {
         Channel& channel = channels[static_cast<std::size_t>(c)];
 
+#if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+        auto lap = StageClock::now();
+#endif
         channel.a.push(a[c], hopValue);
         channel.b.push(b[c], hopValue);
+#if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+        stageTimes.pushNs += nsSince(lap);
+        lap = StageClock::now();
+#endif
         channel.a.extractWindowed(window.data(), grainA.data());
         channel.b.extractWindowed(window.data(), grainB.data());
-
+#if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+        stageTimes.extractNs += nsSince(lap);
+        lap = StageClock::now();
+#endif
         transform->forward(grainA.data(), spectrumA.data());
         transform->forward(grainB.data(), spectrumB.data());
+#if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+        stageTimes.forwardNs += nsSince(lap);
+        lap = StageClock::now();
+#endif
         fft::multiplyHalfSpectrum(spectrumA.data(), spectrumB.data(), spectrumProduct.data(),
                                   sizeFValue);
+#if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+        stageTimes.multiplyNs += nsSince(lap);
+        lap = StageClock::now();
+#endif
         transform->inverse(spectrumProduct.data(), impulse.data());
-
+#if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+        stageTimes.inverseNs += nsSince(lap);
+        lap = StageClock::now();
+#endif
         channel.ola.emitAndAdd(impulse.data(), wetGain, out[c]);
+#if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+        stageTimes.olaNs += nsSince(lap);
     }
+    stageTimes.hopCalls += 1;
+#else
+    }
+#endif
 }
 }

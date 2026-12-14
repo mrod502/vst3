@@ -5,7 +5,9 @@
 #include <catch_amalgamated.hpp>
 
 #include <cmath>
+#include <cstdint>
 #include <memory>
+#include <random>
 #include <vector>
 
 namespace
@@ -278,4 +280,111 @@ TEST_CASE("An event's wet gain does not depend on where it falls relative to the
          << " symmetric-Hann=" << symmetricSpread);
     REQUIRE(symmetricSpread > 1e-4);
     CHECK(engineSpread < 0.01 * symmetricSpread);
+}
+
+namespace
+{
+/** FNV-1a over raw output bytes; the generator below is bit-for-bit the capture that recorded
+    the goldens, so these digests are host-portable (double-accumulating oracle, fixed input). */
+struct Digest
+{
+    std::uint64_t value = 1469598103934665603ULL;
+    void add(const void* data, std::size_t bytes)
+    {
+        const auto* p = static_cast<const unsigned char*>(data);
+        for (std::size_t i = 0; i < bytes; ++i)
+        {
+            value ^= p[i];
+            value *= 1099511628211ULL;
+        }
+    }
+};
+
+std::uint64_t renderDigest(grain::TransformFactory& factory, int length, int hop, int channels,
+                           bool sharedB, std::uint32_t seed, int hopCount)
+{
+    grain::GrainConvolutionEngine engine(factory);
+    engine::EngineConfig config;
+    config.sampleRate = 48000.0;
+    config.hop = hop;
+    config.maxChannels = channels;
+    config.latencySamples = length;
+    config.grainLength = length;
+    engine.prepare(config);
+
+    std::minstd_rand rng(seed);
+    const auto noise = [&rng](std::vector<float>& v)
+    {
+        for (float& sample : v)
+            sample = static_cast<float>(rng() % 2000000U) / 1000000.0f - 1.0f;
+    };
+    std::vector<std::vector<float>> inA(static_cast<std::size_t>(channels),
+                                        std::vector<float>(static_cast<std::size_t>(hop)));
+    std::vector<std::vector<float>> inB0(static_cast<std::size_t>(channels),
+                                         std::vector<float>(static_cast<std::size_t>(hop)));
+    std::vector<std::vector<float>> inB1(static_cast<std::size_t>(channels),
+                                         std::vector<float>(static_cast<std::size_t>(hop)));
+    std::vector<std::vector<float>> outBuf(static_cast<std::size_t>(channels),
+                                           std::vector<float>(static_cast<std::size_t>(hop)));
+    std::vector<const float*> a(static_cast<std::size_t>(channels));
+    std::vector<const float*> b(static_cast<std::size_t>(channels));
+    std::vector<float*> out(static_cast<std::size_t>(channels));
+    for (int c = 0; c < channels; ++c)
+        a[c] = inA[static_cast<std::size_t>(c)].data();
+
+    Digest hash;
+    for (int h = 0; h < hopCount; ++h)
+    {
+        for (int c = 0; c < channels; ++c)
+        {
+            noise(inA[static_cast<std::size_t>(c)]);
+            noise(inB0[static_cast<std::size_t>(c)]);
+            noise(inB1[static_cast<std::size_t>(c)]);
+            b[c] = sharedB ? inB0[0].data() : inB0[static_cast<std::size_t>(c)].data();
+            out[c] = outBuf[static_cast<std::size_t>(c)].data();
+        }
+        engine.processHop(a.data(), b.data(), out.data(), channels);
+        for (int c = 0; c < channels; ++c)
+            hash.add(outBuf[static_cast<std::size_t>(c)].data(),
+                     outBuf[static_cast<std::size_t>(c)].size() * sizeof(float));
+    }
+    return hash.value;
+}
+
+}
+
+TEST_CASE("GrainConvolutionEngine render digests are pinned bit for bit", "[grain-engine]")
+{
+    // Recorded on the pre-M7-03 tree with the Dft oracle. These bytes are what the multiply
+    // rewrite, the padding move and 04's shared spectra must all survive: one flipped bit
+    // reddens this before anything downstream has to chase it.
+    struct Pin
+    {
+        int length;
+        int hop;
+        int channels;
+        bool sharedB;
+        std::uint32_t seed;
+        int hops;
+        std::uint64_t golden;
+    };
+    DftFactory factory;
+    for (const Pin pin : {Pin {1024, 256, 2, false, 1U, 40, 0x660ba65f4e4cd6baULL},
+                          Pin {1024, 256, 2, true, 2U, 40, 0xec1a991090c51daaULL},
+                          Pin {512, 128, 1, false, 3U, 60, 0x4d26b9167db47584ULL}})
+    {
+        const std::uint64_t digest = renderDigest(factory, pin.length, pin.hop, pin.channels,
+                                                  pin.sharedB, pin.seed, pin.hops);
+        INFO("L=" << pin.length << " H=" << pin.hop << " ch=" << pin.channels
+                  << " sharedB=" << pin.sharedB);
+        CHECK(digest == pin.golden);
+    }
+}
+
+TEST_CASE("grain engine long: digests pin the wide-L corner on the oracle", "[grain-engine]")
+{
+    // The O(F²) oracle at F = 8192 is a long-set case by cost; the bit it pins is the same one
+    // the quick pins chase, at a grain length the quick shapes do not reach.
+    DftFactory factory;
+    CHECK(renderDigest(factory, 4096, 128, 2, false, 4U, 12) == 0x9fb4d6216b6a2aa2ULL);
 }

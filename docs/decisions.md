@@ -741,6 +741,8 @@ would do one, and a consolidated mono main pays one cross-channel fold per hop a
 
 **Revisit trigger.** A per-channel cost curve — the data on record is per-callback; or any implementation in which a
 shared spectrum is not bit-identical to the recomputed one, which is a behaviour change needing its own entry.
+**Fired by M7 `01`** (2026-12-11): the curve is `F-043` / `docs/cpu-budget.md` §2, and the pointer sharing
+that the route expects is already handed out by `HopScheduler::prepare`. `04` owns the implementation.
 
 **Seam facts:** `Engine::processHop` takes `const float* const*` for both sides (`src/Engine/Engine.hpp:49-50`) and
 `EngineConfig` (`:6-13`) is an aggregate with no private state.
@@ -814,7 +816,8 @@ control and no console answer.
 **Revisit trigger.** Wide mains need allocation figures (on record in D-022 C: a stereo layout and the 8-wide fold each
 ≈1.02 MiB at the default grain length, and the axis that costs is a wide *main*, where `processed == chA` multiplies
 every engine buffer — exactly the family this entry refuses) **and** a per-channel cost curve **and** the surround-bus
-naming answer; two of three remain. Admitting the `asymmetric` family is a `resolve` change with an entry of its own,
+naming answer. The curve arrived with M7 `01` (`F-043`: 1.9–2.1× per doubling to 8 processed channels, no cliff);
+surround-bus naming (host-matrix row P5) is the one trigger left. Admitting the `asymmetric` family is a `resolve` change with an entry of its own,
 never a gate edit. If no target host exposes a wider-than-mono sidechain, A buys a reachable refusal and no reachable
 fold — which changes nothing about the rule, since it should still be able to say *why*.
 ## D-022 — Prepare-time sizing: a floor with a name, a re-prepare keyed on seven fields, a footprint measured not bounded
@@ -1264,11 +1267,16 @@ finding.
 pass/fail signal) drives the real `GrainConvolutionEngine` through `HopScheduler` at 48 kHz, 3000 hops, `R = H`,
 bucketing callbacks by whether `hopCount()` advanced. `processHop` means, `processHop` alone (`µs`):
 
-| L | H | Apple Silicon `-O3` | Ubuntu x86-64, Ryzen 5950X `-O3` |
-|---|---|---|---|
-| 512 | 128 | 8.2 | 5.1 |
-| 1024 | 256 | 16.6 | 10.8 |
-| 2048 | 512 | 37.9 | 22.0 |
+| L | H | Apple Silicon `-O3`¹ | Ryzen 5950X `-O3`¹ | aarch64 Linux container, `-O3`+LTO, FFTW² |
+|---|---|---|---|---|
+| 512 | 128 | 8.2 | 5.1 | 12.8 |
+| 1024 | 256 | 16.6 | 10.8 | 25.9 |
+| 2048 | 512 | 37.9 | 22.0 | 55.2 |
+
+¹ Taken before `D-040`, engine unnamed; kept as those hosts' figures, not re-measured.
+² M7 `01`, 2026-12-11, engine named by the symbol probe. The sweep now covers hostBlock {32, 64, 512},
+processed channel counts {1, 2, 4, 8}, 96 kHz and both engines, with `D-041` deadline verdicts per row —
+the tables live in `docs/cpu-budget.md`; `F-042` is the stage split, `F-043` the channel curve.
 
 - Total cost is ~0.7 % of one core at every size — hop work scales with `F log F` while hops/s scales with `1/H`,
   and `H ∝ L`, so the two cancel. The problem is not load, it is distribution.
@@ -2549,6 +2557,10 @@ milestone's.
 a candidate failing the M5 suite outside the documented tolerance, which means it is not adopted and the measurement
 is recorded instead.
 
+**Amended by `D-050` (2026-12-11).** Step 1 landed (the identity probe). Step 2 was measured and refused — macOS,
+the primary target, always resolves vDSP, so the carried backend would buy only hosts the product does not ship
+to. `02` stands as an option inside M7; this decision's step-2 text describes that option, not pending work.
+
 ## F-034 — The engine that runs here is FFTW; the engine a release binary finds is the fallback
 
 **Status:** Finding, 2026-11-24, measured. It removes the premise from three planned optimisations, so it is on
@@ -3080,3 +3092,180 @@ on today's timing, so a row that fails it at hostBlock 64 is an argument for `D-
 guarantee); a mode-2 row whose duration verdict passes while its bandwidth figure says the config is not real-time
 capable; any change to `D-008`'s admitted `(L, H)` set; or `D-021 B` landing a wider main bus, which moves the bound
 channel counts above 2.
+
+## F-042 — The hop's three transforms are 89–91 % of its cost at every admitted shape; the linear stages share the rest
+
+**Status:** Finding (M7 `01`, 2026-12-11). Measured with `CpuBaseline stages` on the instrumented build
+(`ENTANGLE_GRAIN_STAGE_TIMERS=ON`, chrono accumulators inside `processHop`, compiled out otherwise), stereo,
+48 kHz, aarch64 container, FFTW probed, run alone. Sum-check within 10 % at all three shapes (−0.1 %, −1.0 %,
+−0.0 %); the arm that doubles one accumulator reddens it at all three.
+
+| Stage group | shipped (8192, 128) | short corner (1024, 512) | top corner (65536, 512) |
+|---|---|---|---|
+| forwards × 2 + inverse | **91.4 %** | **89.0 %** | **83.0 %** |
+| extract + pad × 2 | 2.4 % | 2.4 % | 6.0 % |
+| multiply | 3.7 % | 4.3 % | 6.7 % |
+| overlap-add | 2.2 % | 2.5 % | 4.2 % |
+
+What each later item now knows before it starts:
+
+* **`03`**: every linear loop is individually below 4.3 % of the hop at any admitted shape, so `03` §0 B's
+  3 % keep threshold is reachable only by the multiply at the top corner, and the padding-fill finding
+  (the fill re-zeroes `[L, F)` that nothing ever writes) buys at most half of the extract column. Expect
+  measurements and reverts, not a win.
+* **`04`**: the shared-B ceiling of 1 of 6 transforms lands at **15.2 %** of the shipped hop — the 57.6 %
+  forwards column is two thirds of the transform work, and one of those two is the shareable one at `(2, 1, 2)`.
+* **`05`**: the movable set is overlap-add plus padding — **4.6 % of the boundary callback at the shipped
+  default, 10.2 % at the top corner**. The FFT cannot move without look-ahead, so this is the whole of what
+  `D-043` arm (a) can flatten; arm (b)'s costed case must be argued against the 90 % column.
+* The forwards/inverse columns include `JuceFft`'s copy-in/copy-out and scale passes and FFTW's unaligned
+  plans (`F-034`); a direct backend that removes the copies and plans aligned acts on that same 90 % column,
+  which is where `02`'s headroom lives.
+
+**Fallback ratio, same run-pair:** at the shipped default stereo, the JUCE fallback engine (stub-library arm)
+costs **4.8×** what FFTW does (2430.8 µs against 501.8 µs per hop callback). `D-040`'s carried backend does
+not have to beat FFTW; it has to close this gap on the machines that find the fallback.
+
+## F-043 — The per-channel cost curve holds its slope to 8 processed channels; this settles D-021 B's cost trigger
+
+**Status:** Finding (M7 `01`, 2026-12-11). `processHop`-alone means from the `CpuBaseline` quick sweep, stereo
+through 8-wide, same host/engine/build coordinates as `F-042`.
+
+| Shape | 1→2 | 2→4 | 4→8 |
+|---|---|---|---|
+| (8192, 128) block 64 | 2.08× | 1.90× (reference) | 2.07× (reference) |
+| (32768, 512) block 64 — L2/L3 pressure | — | — | 1.93× (reference) |
+
+The 1.94–2.06× stereo/mono linearity `F-007` recorded at ≤ 2 channels **survives to 4 and 8 processed
+channels on this host, including at the cache-stressing `L = 32768` shape** — no memory-cliff signature
+(a superlinear jump would show as a slope above ~2.3× at the doubling). The axis arm confirms the axis is
+the processed count: `(1,8,1)`→1 and `(2,1,2)`→2 have equal total bus width and cost 242.4 µs against
+488.0 µs, **2.01×**.
+
+**What this settles and what it does not.** `D-021 B`'s per-channel cost curve trigger is **settled** for
+this host: a wide main would cost ~linearly per processed channel, ~970 µs/hop stereo-scale work at quad
+with the shipping shape. `D-022 C`'s prepare-time footprint row and host-matrix row P5 (surround-bus naming)
+are **not** answered by any figure here and stay open; `kMaxMainBusChannels` stays at 2. A reference-host
+confirmation of this curve rides with the §6 handoff in `docs/cpu-budget.md` before the trigger is treated
+as settled across platforms.
+
+## F-044 — The pinned pocketfft revision allocates inside every exec, on a path the project's allocation tripwire cannot see
+
+**Status:** Finding (M7 `02`, 2026-12-11). `tools/FftBackendBench` (new) and a standalone direction
+probe, against submodule `2b80f5e8`. Ratios are screening-host observations, not metrics; the
+allocation and convention facts are properties of the pinned bytes.
+
+* **No storage policy at this revision.** The header carries only the runtime-size plan classes
+  (`pocketfft_c`/`pocketfft_r`, `cfftp`/`rfftp`) — the typed, storage-parameterized API is absent.
+  A held real plan's `exec` takes an internal ping-pong scratch (`arr<T> ch(length)` in
+  `rfftp::exec`) on **every** call — interposition-verified at exactly **one `malloc` per exec**
+  (forward and inverse) — and it reaches the heap through the vendor's portable-emulation
+  `pocketfft::detail::aligned_alloc` (`malloc(size+align)` with a metadata word; the
+  `POCKETFFT_USE_POSIX_MEMALIGN` and C11 branches are compiled out here), not `operator new`. The
+  project's tripwire replaces `operator new`, so it reports **zero** for the held-plan arm while it
+  allocates per exec — a false c3, and one the aligned-alloc interposer also does not see at the
+  libc layer because the emulation calls `malloc` through the vendor's own name. The free-function arm adds ~30 visible
+  allocations per forward+inverse pair (per-call trig tables and threading state) and is the slower
+  arm anyway.
+* **Direction convention (probe-verified).** The true inverse of `r2c(FORWARD, 1)` is
+  `c2r(BACKWARD, 1/F)`: round-trip worst error 3.6e-7 float against ~0.57 for the naive
+  matched-flag pairing. `c2r`'s `forward` flag selects its conjugate convention, not the pairing.
+  A wrapper that matches flags ships a wrong inverse silently.
+* **F-019's trap re-armed.** The bench's first live control — a fixed-size `new int(1)`/`delete`
+  pair inside a watch region — was optimized away and printed 0 while the same region counted 30
+  real allocations. A control allocation must be sized at runtime or the counter's liveness is
+  unproven.
+* **Ratio ordering (screening host):** held-plan pocketfft sits strictly between `JuceFft`'s two
+  arms at every shipped `F` — slower than FFTW, faster than the `F-034` fallback — with agreement
+  to ~1e-6 relative against the FFTW arm's bins and round-trip. Whether it is a *good* fallback
+  replacement is the reference host's answer; that it structurally could be one is the pinned
+  header's.
+
+**What this settles.** `02`'s candidate role is fallback replacement, not an FFTW challenger, and the
+blocker is the exec-time allocation shape — not numerics. Which leg closes it is `D-050`'s (user):
+a minimal scratch-injection patch to a vendored copy, a pocketfft revision that exposes caller
+storage, `PFFFT` (whose C API takes caller-supplied scratch natively), or refusal with the fallback
+kept.
+
+## D-050 — No vendored FFT backend is adopted: with macOS as the primary target there is no fallback exposure, and `02` becomes an option, not a gate
+
+**Status:** Decided (the user, 2026-12-11), discharging `02`'s reservation against `D-040` step 2.
+
+**The decision.** Neither pocketfft nor PFFFT is adopted. Item `02` leaves the running order and stands as
+an **option inside M7**: it blocks nothing, and it is taken up only if coverage of Windows and FFTW-less
+Linux hosts becomes a priority. The measurements that led here (`F-044`, `tools/FftBackendBench`) stay on
+the record, and the pocketfft submodule stays pinned at `2b80f5e8` so the option reopens at the cost of
+one session rather than one item.
+
+**The basis.** The engine a host runs is set by JUCE's backend priority, not by us: macOS always resolves
+**vDSP** — compiled in at priority 5 (`juce_FFT.cpp:446`), part of the OS, faster than the fallback at
+every shape — while FFTW (priority 3) is found only where its library is installed. `F-034`'s fallback —
+the only engine a carried backend could replace — is therefore reached on Windows and FFTW-less Linux,
+and on the primary target it does not exist. Against that narrowed exposure, arm (a) measured slower than
+FFTW at every shipped `F` on any host that has FFTW, and as pinned it allocates inside every exec
+(`F-044`), so a correct adoption is a forked vendor copy plus the full conformance rig. The user's
+judgement: that is work bought for a machine the product does not ship to's problem.
+
+**Arms kept open, not closed.** The four arms of `02` §12 were live; (1) patched vendored copy,
+(2) a revision exposing caller storage, (3) PFFFT, (4) refusal. This is (4) **as long as macOS is the
+primary target**. If Windows coverage is later prioritised, `02` reopens with its §12 table and `F-044`
+as the starting state; the decision above is then revisited, not re-derived. What is *not* open: shipping
+the held-plan wrapper unpatched — `F-044`'s false-c3 stands regardless of which arm wins.
+
+**Consequences.** `03` is unblocked by this: its recorded dependency was "the backend is about to be
+replaced", and the backend is now settled on `JuceFft` for as far as this milestone looks. `02`'s §4
+criteria are not met and are not waivable-by-deferral: the item closes as *deferred*, never as *done*.
+
+## F-045 — The hop's linear loops are vectorized already; what is left is memory, and every `03` loop change reverted
+
+**Status:** Finding (M7 `03`, 2026-12-11). Screening container (aarch64, gcc 13.3, `-O3`+LTO, asserts
+live), FFTW probed, run alone. Loop bodies isolated at shipped shape (median of 7 interleaved batches
+of 1000 calls), stage attribution from `CpuBaseline stages`, vectorisation from the compiler
+(`-fopt-info-vec`).
+
+* **`03` §0 A's premise is false on this toolchain.** "`restrict`-blocked on possible aliasing" — no:
+  every loop already vectorises (`loop vectorized using 16 byte vectors`) with runtime alias
+  versioning. The qualifier's only effect is dropping the version check; measured Δ 0.00 % (multiply,
+  stage-table and isolated), 0.0 % (overlap-add), ~0 % (window multiply).
+* **The half-spectrum product is bandwidth-bound.** Alias form 9.04 µs, `restrict` form 9.04 µs,
+  deliberately misaligned 8.94 µs at F = 16384 — 3 × 64 KB streams through ~L2 at a rate no instruction
+  schedule improves. Vectorising it harder is not on the table; only moving fewer bytes is.
+* **The padding re-zero is the biggest linear win and it is still under the bar.** Removing it from
+  the hop costs nothing measurable at the shipped default's keep threshold: 3.57 µs/hop from the stage
+  table (0.73 %), 4.8 µs/hop isolated L2-hot (0.98 %), worth 1.6 % of a hop at the `L = 65536` corner.
+  Below the adjusted `03` §0 B bar (1.0 %), reverted with the invariant machinery (assert, owner-zero,
+  reworded clobber leg) reverted with it; `05`'s movable-stage table already carries padding.
+* **64-byte alignment slack buys ~0.1 %.** The engine's buffers come from malloc, which is 16-byte
+  aligned here; forcing 64 B gained −0.09 % (overlap-add) and −0.13 % (multiply, inside its noise).
+  A 4-byte-misaligned probe does cost overlap-add +42 % — the penalty exists but malloc's floor never
+  reaches it. Not adopted; footprint stays as `D-022 C` reported it.
+* **Instrument honesty, two ways.** Single-run stage deltas carry ±10 % per-stage run-to-run spread —
+  the same binary printed 12.45 and 11.18 µs for extract+pad — so keep/revert decisions here rest on
+  the isolated-loop medians, and the stage table is quoted as a range. And `−fsanitize=restrict`
+  checks restrict *values*, not parameters: a wrong `restrict` promise is invisible to the sanitizer,
+  so §5's arm (d) was scoped to codegen reports plus the disjoint-vs-alias differential, and the
+  reverted qualifier carries no unfalsifiable claim.
+* **What survived is witnesses, not loops.** Two render-digest pins (`GrainEngineTests`, quick and
+  long arms, Dft-oracle goldens) plus the zero-signal inverse identity leg (`DftTests`). The pins
+  proved sight on a last-bit mutation (double-rounded product term): both went red, reverted green.
+
+**Consequence for `03`:** all four loop changes reverted per §0 B; the milestone's linear-side
+headroom is what `F-042` said it was and none of it is buyable with vectorisation on this host.
+`D-042` closes on this evidence.
+
+## D-042 — The vectorisation route is arm (a) as measured, and there is no code: (b) intrinsics and (c) xsimd are declined
+
+**Status:** Decided (M7 `03`, 2026-12-11), discharging the reservation.
+
+**Decision.** No intrinsics layer, no `xsimd`, no dependency. The route was: try `restrict` +
+alignment under `-O3`, print the residual, and bring that number to the (b)/(c) choice. The residual:
+GCC 13 already vectorises every hop loop (alias-versioned); `restrict` changed no measurement; the one
+loop with real headroom to shave (the padding re-zero, 0.73–0.98 % of a hop) is a work-elimination
+win, not a vectorisation one, and the biggest linear loop is memory-bandwidth-bound (`F-045`).
+Intrinsics cannot beat a bandwidth bound, and a dependency's licence and build cost would buy the
+same vector width the compiler already uses.
+
+**What reopens it.** A host whose compiler report shows any hop loop *not* vectorised; a backend swap
+that changes what the loops are fed; or a widened main bus (`D-021 B`) that moves the loops' working
+set across a cache cliff. The digest pins in `GrainEngineTests` are the standing guard for any of
+those: they fail on a bit, which is exactly the regression shape a hand-written vector path brings.

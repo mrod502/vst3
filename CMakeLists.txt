@@ -32,6 +32,10 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # with NDEBUG — an ODR break, not a style preference.
 option(ENTANGLE_ASSERTS "Keep src/ assert() tripwires live in Release" ON)
 
+# Instrument-only: per-stage chrono reads inside GrainConvolutionEngine::processHop, read by
+# `CpuBaseline stages` (M7 01). PUBLIC so every TU sharing Grain's class layout sees the counters.
+option(ENTANGLE_GRAIN_STAGE_TIMERS "Time the stages inside the grain hop (instrument builds)" OFF)
+
 add_library(EntangleAsserts INTERFACE)
 if(ENTANGLE_ASSERTS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(EntangleAsserts INTERFACE -UNDEBUG)

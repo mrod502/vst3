@@ -62,6 +62,10 @@
 # (skills, agents, settings) is deliberate repo content and stays tracked.
 /.qwen/tmp/
 
+# Machine-local docker compose variable expansion (DEV_UID/DEV_GID). The service
+# env_file .env.dev is separate and tracked.
+/.env
+
 # Ad-hoc captures and crash artefacts, wherever a debugging run drops them.
 /*.log
 *.bak

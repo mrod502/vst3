@@ -17,7 +17,10 @@
 #     to create all succeed instead of hitting EROFS.
 #   - the host ~/.pi (Pi's config: credentials, settings, sessions) gets the same
 #     treatment: read-only at /opt/pi-seed, copied on create into a writable ~/.pi
-#     on the home volume.
+#     on the home volume. Pi's extension set is baked into the image at
+#     /opt/pi-baked; the entrypoint seeds its npm tree and merges its packages
+#     list into ~/.pi, since copy-on-create can never update an existing
+#     settings.json.
 #   - zsh as the interactive shell
 #
 # Toolchain:
@@ -113,11 +116,20 @@ RUN curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - \
 # seeds vst3-dev-home from it, otherwise the entrypoint cannot write ~/.zshrc
 # (useradd -m skips an existing directory).
 # ~/.qwen and ~/.pi are the copy-on-create destinations and must already belong to
-# the dev user when a fresh home volume is seeded from the image; /opt/qwen-seed and
-# /opt/pi-seed are the read-only bind mountpoints for the host configs.
+# the dev user when a fresh home volume is seeded from the image; /opt/qwen-seed
+# and /opt/pi-seed are the read-only bind mountpoints for the host configs;
+# /opt/pi-baked is filled by the dev user below and must be writable by them.
 # USER_GID may already be taken in the base image (gid 20 is dialout on Ubuntu), so
 # the user joins whichever group owns that gid rather than assuming a fresh one.
+# ubuntu:24.04 also ships a default "ubuntu" user, so on a Linux host (uid 1000)
+# that uid is taken; the stock user owns nothing here, so it is removed first and
+# dev claims the uid/gid.
 RUN set -eux; \
+    if getent passwd "${USER_UID}" >/dev/null 2>&1; then \
+        PREUSER="$(getent passwd "${USER_UID}" | cut -d: -f1)"; \
+        userdel -r "${PREUSER}"; \
+        groupdel "${PREUSER}" || true; \
+    fi; \
     if getent group "${USER_GID}" >/dev/null 2>&1; then \
         GROUP="$(getent group "${USER_GID}" | cut -d: -f1)"; \
     else \
@@ -129,8 +141,9 @@ RUN set -eux; \
              "/home/${USERNAME}/.qwen" \
              "/home/${USERNAME}/.pi" \
              /opt/qwen-seed \
-             /opt/pi-seed; \
-    chown -R "${USERNAME}:${GROUP}" "/home/${USERNAME}"
+             /opt/pi-seed \
+             /opt/pi-baked; \
+    chown -R "${USERNAME}:${GROUP}" "/home/${USERNAME}" /opt/pi-baked
 
 # /ct/build is the build volume at runtime and sits outside the exported /workspace tree on
 # purpose: a mountpoint inside the export is created on the host by the guest and guarded with
@@ -153,9 +166,10 @@ autoload -Uz compinit && compinit -C
 PROMPT='%F{magenta}vst3-dev%f:%F{blue}%~%f %# '
 EOF
 
-# Runs as the dev user before exec-ing the real command. Two jobs: seed $HOME/.qwen
-# and $HOME/.pi as writable copies of the host configs, and make sure $HOME has the
-# files zsh expects, since the volume gives us a fresh /home/dev on first start.
+# Runs as the dev user before exec-ing the real command. Two jobs: seed
+# $HOME/.qwen and $HOME/.pi from the host configs plus the image's baked
+# extension set, and make sure $HOME has the files zsh expects, since the
+# volume gives us a fresh /home/dev on first start.
 RUN cat <<'EOF' > /usr/local/bin/entrypoint.sh
 #!/bin/sh
 set -e
@@ -164,12 +178,15 @@ cat > "$HOME/.zshrc" <<'ZSHRC'
 source /etc/zsh/zshrc
 ZSHRC
 
-# Copy-on-create: a host config arrives read-only at /opt/<name>-seed and only the
-# files the destination does not have yet are copied. Container edits therefore always
-# win over the host copy and nothing is ever written back to the host. Extra tar
-# options apply to the source side. Excluded: Qwen's tmp and extension-store, and
-# Pi's agent/install and agent/bin -- scratch and host-platform installs that each
-# CLI repopulates in-container.
+# Copy-on-create: a config arrives read-only at /opt/<name>-seed (or
+# /opt/pi-baked) and only the files the destination does not have yet are
+# copied. Container edits therefore always win over the source copy and
+# nothing is ever written back to the host. Extra tar options apply to the
+# source side. Excluded: Qwen's tmp and extension-store; Pi's agent/install
+# and agent/bin -- scratch and host-platform installs each CLI repopulates
+# in-container. The baked tree seeds before the host copy so image versions
+# win, and its settings.json is replaced by the package merge below:
+# --skip-old-files can never update a frozen existing file.
 seed_from() {
     src="$1"; dst="$2"; shift 2
     [ -d "$src" ] || return 0
@@ -184,8 +201,13 @@ seed_from() {
 # A hard failure warns instead of aborting so the workspace still starts, empty-config.
 seed_from /opt/qwen-seed "$HOME/.qwen" --exclude=./tmp --exclude=./extension-store \
     || echo "warning: could not seed ~/.qwen from /opt/qwen-seed" >&2
+seed_from /opt/pi-baked "$HOME/.pi" --exclude=./agent/settings.json \
+    || echo "warning: could not seed ~/.pi from /opt/pi-baked" >&2
 seed_from /opt/pi-seed "$HOME/.pi" --exclude=./agent/install --exclude=./agent/bin \
     || echo "warning: could not seed ~/.pi from /opt/pi-seed" >&2
+node /usr/local/bin/pi-merge-packages.js \
+    /opt/pi-baked/agent/settings.json "$HOME/.pi/agent/settings.json" \
+    || echo "warning: could not merge baked pi packages into settings.json" >&2
 
 # A named volume takes its ownership only at creation, so a vst3-build seeded with the wrong
 # uid stays unwritable across every rebuild. Warn, don't abort: this shell is where the
@@ -201,7 +223,58 @@ exec "$@"
 EOF
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
+# Pi loads exactly the packages array of settings.json, which the
+# copy-on-create seed can never update once the file exists. This merges the
+# baked packages into the container's settings.json: adds missing entries,
+# leaves everything else.
+RUN cat <<'EOF' > /usr/local/bin/pi-merge-packages.js
+const fs = require("node:fs");
+const [bakedPath, settingsPath] = process.argv.slice(2);
+const read = (p) => JSON.parse(fs.readFileSync(p, "utf8"));
+let baked;
+try { baked = read(bakedPath); } catch { process.exit(0); }
+if (!Array.isArray(baked.packages) || baked.packages.length === 0) {
+    process.exit(0);
+}
+let settings = {};
+try {
+    settings = read(settingsPath);
+} catch (e) {
+    if (e.code !== "ENOENT") {
+        console.error(`unreadable ${settingsPath}: ${e.code}`);
+        process.exit(1);
+    }
+}
+if (typeof settings !== "object" || settings === null) process.exit(1);
+if (!Array.isArray(settings.packages)) settings.packages = [];
+const missing = baked.packages.filter((p) => !settings.packages.includes(p));
+if (missing.length > 0) {
+    settings.packages.push(...missing);
+    fs.mkdirSync(require("node:path").dirname(settingsPath), {
+        recursive: true,
+    });
+    fs.writeFileSync(
+        settingsPath,
+        JSON.stringify(settings, null, 2) + "\n",
+    );
+}
+EOF
+
 USER ${USERNAME}
+
+# Bake Pi's extension set as the dev user, into /opt/pi-baked rather than
+# ~/.pi: $HOME is shadowed by the home volume at runtime, so image content
+# there would reach only a freshly created volume. PI_CODING_AGENT_DIR keeps
+# ~/.pi pristine for the host seed; the entrypoint seeds this tree and merges
+# its packages list. pi list at the end fails the build if nothing baked.
+RUN sh -c 'export PI_CODING_AGENT_DIR=/opt/pi-baked/agent \
+    && pi install npm:pi-provider-litellm \
+    && pi install npm:@quintinshaw/pi-dynamic-workflows \
+    && pi install npm:pi-lens \
+    && pi install npm:pi-hermes-memory \
+    && pi install npm:@czottmann/pi-automode \
+    && pi list'
+
 WORKDIR /workspace
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

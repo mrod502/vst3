@@ -88,6 +88,7 @@ struct Measured
     double fadingMeanUs = 0.0;
     int forwardsPerHop = 0;
     int windowHops = 0;
+    int grainTransformsPerHop = -1;  ///< mode 1: the engine's own count for the last direct hop
 };
 
 std::vector<float> makeNoise(std::size_t samples, unsigned seed)
@@ -140,8 +141,13 @@ std::unique_ptr<Measured> measure(const Row& row, int hopCount,
 
     std::unique_ptr<engine::Engine> engine;
     liveir::LiveIrEngine* liveIr = nullptr;
+    grain::GrainConvolutionEngine* grain = nullptr;
     if (row.mode == 1)
-        engine = std::make_unique<grain::GrainConvolutionEngine>(factory);
+    {
+        auto grainEngine = std::make_unique<grain::GrainConvolutionEngine>(factory);
+        grain = grainEngine.get();
+        engine = std::move(grainEngine);
+    }
     else
     {
         auto mode2 = std::make_unique<liveir::LiveIrEngine>(factory);
@@ -245,6 +251,7 @@ std::unique_ptr<Measured> measure(const Row& row, int hopCount,
             std::chrono::duration<double, std::micro>(Clock::now() - start).count());
     }
 
+    out->grainTransformsPerHop = grain != nullptr ? grain->transformsLastHop() : -1;
     out->hop = cpusweep::summarise(hopSamples);
     out->idle = cpusweep::summarise(idleSamples);
     std::vector<double> every = hopSamples;
@@ -278,6 +285,8 @@ void printRow(const Row& row, const Measured& m)
                     " mean=%.2f us | fading hops n=%d mean=%.2f us\n",
                     m.forwardsPerHop, m.windowHops, m.buildingHops, m.buildingMeanUs,
                     m.fadingHops, m.fadingMeanUs);
+    if (row.mode == 1)
+        std::printf("    transforms executed per processHop: %d\n", m.grainTransformsPerHop);
 }
 
 struct SlopeEntry
@@ -360,6 +369,8 @@ std::vector<Row> sweepRows(bool quick)
     /* The axis arm: same total bus width, different processed count, so the rows must differ. */
     add(1, 48000.0, 8192, 128, 1, 8, 1, 64, Role::ref);
     add(1, 48000.0, 8192, 128, 2, 1, 2, 64, Role::ref);
+    /* M7 04 arm (B): the sidechain absent by layout — the shape whose hops can skip their work. */
+    add(1, 48000.0, 8192, 128, 2, 0, 2, 64, Role::ref);
 
     for (const int length : {16384, 98304})
         for (const int hop : {128, 512})
@@ -492,6 +503,87 @@ void stageTable(const grain::TransformFactory&)
 }
 #endif
 
+/** The M7 04 discriminator table: hops of the shipped default against the B-side geometries,
+    batched and interleaved so no geometry wins on cache warmth alone and the medians of the
+    per-batch means — not any single pass — are the figures the item quotes (F-045's lesson). */
+void spectraArm(const grain::TransformFactory& factory)
+{
+    constexpr int length = 8192;
+    constexpr int hop = 128;
+    constexpr int channels = 2;
+    constexpr int batches = 7;
+    constexpr int hopsPerBatch = 200;
+
+    const std::vector<float> a0 = makeNoise(static_cast<std::size_t>(hop), 5150U);
+    const std::vector<float> a1 = makeNoise(static_cast<std::size_t>(hop), 5151U);
+    const std::vector<float> b0 = makeNoise(static_cast<std::size_t>(hop), 9090U);
+    const std::vector<float> b1 = makeNoise(static_cast<std::size_t>(hop), 9091U);
+    std::vector<float> out0(static_cast<std::size_t>(hop), 0.0f);
+    std::vector<float> out1(static_cast<std::size_t>(hop), 0.0f);
+    const std::vector<const float*> a{a0.data(), a1.data()};
+    const std::vector<const float*> bShared{b0.data(), b0.data()};
+    const std::vector<const float*> bDistinct{b0.data(), b1.data()};
+    std::vector<float*> out{out0.data(), out1.data()};
+
+    auto makeEngine = [&](bool sidechainPresent) {
+        auto engine = std::make_unique<grain::GrainConvolutionEngine>(factory);
+        engine::EngineConfig config;
+        config.sampleRate = 48000.0;
+        config.hop = hop;
+        config.maxChannels = channels;
+        config.latencySamples = hop;
+        config.grainLength = length;
+        config.sidechainPresent = sidechainPresent;
+        engine->prepare(config);
+        return engine;
+    };
+    auto shared = makeEngine(true);
+    auto distinct = makeEngine(true);
+    /* The silent geometry is the prepare-time chB == 0 state the scheduler derives; its b
+       pointers carry zeros, as the scheduler's silence buffer does. */
+    std::vector<float> zeros(static_cast<std::size_t>(hop), 0.0f);
+    const std::vector<const float*> bSilent{zeros.data(), zeros.data()};
+    auto silent = makeEngine(false);
+
+    auto drive = [&](grain::GrainConvolutionEngine& engine, const std::vector<const float*>& b) {
+        for (int k = 0; k < hopsPerBatch; ++k)
+            engine.processHop(a.data(), b.data(), out.data(), channels);
+    };
+    auto timed = [&](grain::GrainConvolutionEngine& engine, const std::vector<const float*>& b) {
+        const auto start = Clock::now();
+        drive(engine, b);
+        return std::chrono::duration<double, std::micro>(Clock::now() - start).count()
+               / hopsPerBatch;
+    };
+
+    drive(*shared, bShared);  // warm every engine into the full-ring steady state
+    drive(*distinct, bDistinct);
+    drive(*silent, bSilent);
+
+    std::printf("spectra arm: (2,b,2) L=%d H=%d F=%d, %d batches x %d hops, interleaved\n",
+                length, hop, shared->transformSize(), batches, hopsPerBatch);
+    std::vector<double> sharedMed;
+    std::vector<double> distinctMed;
+    std::vector<double> silentMed;
+    for (int batch = 0; batch < batches; ++batch)
+    {
+        sharedMed.push_back(timed(*shared, bShared));
+        distinctMed.push_back(timed(*distinct, bDistinct));
+        silentMed.push_back(timed(*silent, bSilent));
+        std::printf("  batch %d: shared %8.1f  distinct %8.1f  silent %7.1f us/hop\n", batch,
+                    sharedMed.back(), distinctMed.back(), silentMed.back());
+    }
+    const auto median = [](std::vector<double> v) {
+        std::sort(v.begin(), v.end());
+        return v[v.size() / 2];
+    };
+    std::printf("median: shared %8.1f  distinct %8.1f  silent %7.1f us/hop\n",
+                median(sharedMed), median(distinctMed), median(silentMed));
+    std::printf("transforms/hop: shared %d  distinct %d  silent %d\n",
+                shared->transformsLastHop(), distinct->transformsLastHop(),
+                silent->transformsLastHop());
+}
+
 void axisCheck(const std::vector<SlopeEntry>& entries)
 {
     const SlopeEntry* consolidated = nullptr;
@@ -547,6 +639,13 @@ int main(int argc, char** argv)
     {
         printHeader("stages", probe);
         stageTable(factory);
+        return 0;
+    }
+
+    if (arg == "spectra")
+    {
+        printHeader("spectra", probe);
+        spectraArm(factory);
         return 0;
     }
 

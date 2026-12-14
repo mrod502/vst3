@@ -54,6 +54,7 @@ void GrainConvolutionEngine::prepare(const engine::EngineConfig& config)
     hopValue = hop;
     sizeFValue = nextPowerOfTwoAtLeast(2 * length - 1);
     reportedLatency = config.latencySamples;
+    sidechainSilent = !config.sidechainPresent;
     wetGain = static_cast<float>(1.0 / idealColaSum(length, hop));
     window = GrainWindow(length, GrainWindow::Kind::PeriodicHann);
     transform = transformFactory->create(sizeFValue);
@@ -94,9 +95,44 @@ void GrainConvolutionEngine::processHop(const float* const* a, const float* cons
     assert(numChannels > 0 && numChannels <= static_cast<int>(channels.size()));
     assert(grainLengthValue > 0);
 
+    transformsInLastHop = 0;
+
+    /* A sidechain that is silent by layout (chB == 0, D-002): every b[c] is the scheduler's
+       silence, so the product of any grain with it and that product's inverse are zero. Skip the
+       pushes, extracts, both forwards, the multiply and the inverse, and run only the emit-and-add
+       with the all-+0.0f impulse prepare wrote (and that no silent hop overwrites): the accumulator
+       adds zero, so the wet stream is bit-for-bit the all-+0.0f the full arithmetic yields, and the
+       emit order — the latency model — is untouched. Decided at prepare, never from samples (0 C). */
+    if (sidechainSilent)
+    {
+        for (int c = 0; c < numChannels; ++c)
+        {
+#if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+            auto lap = StageClock::now();
+#endif
+            channels[static_cast<std::size_t>(c)].ola.emitAndAdd(impulse.data(), wetGain, out[c]);
+#if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+            stageTimes.olaNs += nsSince(lap);
+#endif
+        }
+#if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+        stageTimes.hopCalls += 1;
+#endif
+        return;
+    }
+
+    /* D-019: two processed slots that resolve to the same B source are handed the same address by
+       HopScheduler, so their B grains are the same bytes and one forward serves both. spectrumB is
+       written only by the B forward and read only by the multiply, so the shared spectrum survives
+       the aliased slot's iteration untouched; the first slot's forward must precede the multiply
+       that reads it. Slots with distinct pointers each run their own forward, byte-for-byte the
+       per-channel path. The count of distinct pointers is not assumed — the comparison fires for
+       however many slots alias, or none. */
+    const float* spectrumBSource = nullptr;
     for (int c = 0; c < numChannels; ++c)
     {
         Channel& channel = channels[static_cast<std::size_t>(c)];
+        const bool shareSpectrumB = (c > 0) && (b[c] == spectrumBSource);
 
 #if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
         auto lap = StageClock::now();
@@ -108,13 +144,18 @@ void GrainConvolutionEngine::processHop(const float* const* a, const float* cons
         lap = StageClock::now();
 #endif
         channel.a.extractWindowed(window.data(), grainA.data());
-        channel.b.extractWindowed(window.data(), grainB.data());
+        if (!shareSpectrumB)
+            channel.b.extractWindowed(window.data(), grainB.data());
 #if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
         stageTimes.extractNs += nsSince(lap);
         lap = StageClock::now();
 #endif
         transform->forward(grainA.data(), spectrumA.data());
-        transform->forward(grainB.data(), spectrumB.data());
+        if (!shareSpectrumB)
+        {
+            transform->forward(grainB.data(), spectrumB.data());
+            spectrumBSource = b[c];
+        }
 #if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
         stageTimes.forwardNs += nsSince(lap);
         lap = StageClock::now();
@@ -131,6 +172,10 @@ void GrainConvolutionEngine::processHop(const float* const* a, const float* cons
         lap = StageClock::now();
 #endif
         channel.ola.emitAndAdd(impulse.data(), wetGain, out[c]);
+
+        const int channelTransforms = 3 - (shareSpectrumB ? 1 : 0);
+        transformsExecutedValue += static_cast<std::uint64_t>(channelTransforms);
+        transformsInLastHop = transformsInLastHop + channelTransforms;
 #if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
         stageTimes.olaNs += nsSince(lap);
     }

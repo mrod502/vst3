@@ -35,6 +35,16 @@ public:
     push both signals; extract the windowed, zero-padded grain of each; forward both; multiply
     the half-spectra out-of-place; inverse; overlap-add and emit.
 
+    The B side is computed once per distinct b pointer within a hop (D-019). A slot given a
+    pointer another slot already transformed has the same bytes in its history, and spectrumB
+    outlives the loop iteration it was written in — the multiply is its only reader — so the
+    aliased slot skips its own extract and forward, byte-identically. When prepared with
+    sidechainPresent == false, a hop convolves against layout silence (D-002): the pushes,
+    extracts, both forwards, the multiply and the inverse are all skipped — a zero B makes the
+    product and its inverse zero, and the history only feeds the skipped extracts — and only
+    the emit-and-add runs, so the accumulator's order, which is the latency model, stays
+    exactly as written.
+
     Time origin: a grain starting at s is complete at real time s+L and its result sample j is
     emitted at output position s+L+j, so the physical wet delay is exactly L and the engine adds
     nothing beyond it. R, the declared latency, is therefore an independent choice in [0, L]:
@@ -71,6 +81,13 @@ public:
     /** F, the transform size derived from L. */
     int transformSize() const noexcept { return sizeFValue; }
 
+    /** The transform-count witness D-019 asks for: forward+inverse calls made by processHop,
+        cumulative and in the most recent hop. A hop runs 3 per channel when every B pointer is
+        distinct, 2 per channel plus one shared B when they alias, and 0 for a silent layout; a
+        scheduler that stopped handing out aliased B buffers shows up here as a raised count. */
+    std::uint64_t transformsExecuted() const noexcept { return transformsExecutedValue; }
+    int transformsLastHop() const noexcept { return transformsInLastHop; }
+
 #if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
     /** Cumulative processHop stage time in nanoseconds, summed over the channels each hop call
         processed, and the number of hop calls. Compiled only with ENTANGLE_GRAIN_STAGE_TIMERS=ON
@@ -100,6 +117,9 @@ private:
     int sizeFValue = 0;
     int reportedLatency = 0;
     float wetGain = 1.0f;
+    bool sidechainSilent = false;
+    std::uint64_t transformsExecutedValue = 0;
+    int transformsInLastHop = 0;
 
     GrainWindow window{1, GrainWindow::Kind::PeriodicHann};
 

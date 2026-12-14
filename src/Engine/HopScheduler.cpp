@@ -95,7 +95,13 @@ void HopScheduler::prepare(const SchedulerConfig& configToUse)
             hopB[slot] = hopBufferB.data() + static_cast<std::size_t>(source) * hopSpan;
     }
 
-    engine->prepare(config.engine);
+    /* The Engine sees no map; the scheduler is the one party that knows what the B side resolved
+       to. A layout with no side source hands every B slot the same silent buffer, so that fact
+       travels down the seam as sidechainPresent — derived here from the validated widths, never
+       from the caller's config, so a flag claiming silence against a live side cannot arrive. */
+    EngineConfig engineView = config.engine;
+    engineView.sidechainPresent = sideSources > 0;
+    engine->prepare(engineView);
     prefillOutput();
     prepared = true;
 }

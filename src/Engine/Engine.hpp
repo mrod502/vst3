@@ -12,6 +12,10 @@ struct EngineConfig
     int latencySamples = 0; ///< Declared delay R; see D-004.
     int grainLength = 0;    ///< L, the analysis window length. 0 where the engine has none.
     int irLength = 0;       ///< L_ir, mode 2's kernel length. 0 where the engine has none.
+    bool sidechainPresent = true;
+    ///< False only when the resolved map puts every B slot on kSilentSource (chB == 0, D-002):
+    ///  every B pointer is then the scheduler's silent buffer for the life of this prepare, so an
+    ///  engine may skip work a zero B would zero anyway — the output and the emit order unchanged.
 };
 
 /** Processing step driven by the scheduler at a fixed hop.

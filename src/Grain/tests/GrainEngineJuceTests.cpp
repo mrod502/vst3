@@ -134,3 +134,35 @@ TEST_CASE("The platform transform and the oracle produce the same stream", "[gra
         CHECK(maxAbsDiff(got, std::vector<double>(want.begin(), want.end())) <= 1e-4 * peak);
     }
 }
+
+TEST_CASE("JuceFft grain engine: aliased B spectra and the silent layout stay exact at the shipped "
+          "default and a corner",
+          "[grain-engine-juce]")
+{
+    for (const Case c : {Case{8192, 128}, Case{512, 128}})
+    {
+        constexpr int channels = 2;
+        constexpr int hops = 30;
+        const auto shared = graincheck::runSideRun(
+            factory, c.length, c.hop, channels,
+            graincheck::makeSide(channels, c.hop, 6161U, graincheck::SideMode::SharedPointer),
+            true, hops, 717U);
+        const auto copies = graincheck::runSideRun(
+            factory, c.length, c.hop, channels,
+            graincheck::makeSide(channels, c.hop, 6161U, graincheck::SideMode::EqualCopies), true,
+            hops, 717U);
+        INFO("L=" << c.length << " H=" << c.hop);
+        REQUIRE(shared.out.size() == copies.out.size());
+        for (std::size_t ch = 0; ch < shared.out.size(); ++ch)
+            CHECK(shared.out[ch] == copies.out[ch]);
+        CHECK(shared.transformsLastHop == 5);
+
+        const auto silent = graincheck::runSideRun(
+            factory, c.length, c.hop, channels,
+            graincheck::makeSide(channels, c.hop, 6161U, graincheck::SideMode::Zeros), false, hops,
+            717U);
+        CHECK(silent.transformsExecuted == 0);
+        for (const auto& chOut : silent.out)
+            CHECK(std::all_of(chOut.begin(), chOut.end(), [](float s) { return s == 0.0f; }));
+    }
+}

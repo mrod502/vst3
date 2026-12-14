@@ -25,12 +25,17 @@ virtual void processHop(const float* const* a, const float* const* b,
                         float* const* out, int numChannels) = 0;
 ```
 
-`EngineConfig{sampleRate, hop, maxChannels, latencySamples, grainLength, irLength}` is the whole world
-view an Engine gets — each engine reads the length field that applies to it and leaves the other at 0.
+`EngineConfig{sampleRate, hop, maxChannels, latencySamples, grainLength, irLength, sidechainPresent}` is
+the whole world view an Engine gets — each engine reads the length field that applies to it and leaves the
+other at 0. `sidechainPresent` is derived by `HopScheduler::prepare` from the side width it resolved: false
+only when every B slot lands on `kSilentSource`, the `chB == 0` state `D-002` exposes (`D-051`) — a
+prepare-time layout fact, never a sample read.
 `processHop` is allocation-free, deterministic, unaware of `hostBlock`, and adds no
 delay beyond what `latencySamples()` declares. Either input side may be narrower than
 `numChannels` and one pointer may appear in several slots — `numChannels` counts *processed*
-channels, never a bus width — so per-channel state is keyed by index, not by address.
+channels, never a bus width — so per-channel state is keyed by index, not by address. A repeated B pointer
+is *also* the signal `grain::GrainConvolutionEngine` shares B spectra over (`D-019`, M7 `04`): `prepare`
+hands one address per distinct B source, so slots of one source alias by construction.
 
 ## MixEngine
 

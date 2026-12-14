@@ -388,3 +388,84 @@ TEST_CASE("grain engine long: digests pin the wide-L corner on the oracle", "[gr
     DftFactory factory;
     CHECK(renderDigest(factory, 4096, 128, 2, false, 4U, 12) == 0x9fb4d6216b6a2aa2ULL);
 }
+
+TEST_CASE("grain engine counts transforms per hop: 3 per channel, one fewer per aliased B pointer, "
+          "none on a silent layout",
+          "[grain-engine]")
+{
+    DftFactory factory;
+    constexpr int length = 1024;
+    constexpr int hop = 256;
+    constexpr int channels = 2;
+
+    const auto distinct = graincheck::runSideRun(
+        factory, length, hop, channels,
+        graincheck::makeSide(channels, hop, 6161U, graincheck::SideMode::Distinct), true, 2, 717U);
+    CHECK(distinct.transformsLastHop == 6);
+    CHECK(distinct.transformsExecuted == 12);
+
+    const auto aliased = graincheck::runSideRun(
+        factory, length, hop, channels,
+        graincheck::makeSide(channels, hop, 6161U, graincheck::SideMode::SharedPointer), true, 1,
+        717U);
+    CHECK(aliased.transformsLastHop == 5);
+
+    const auto silent = graincheck::runSideRun(
+        factory, length, hop, channels,
+        graincheck::makeSide(channels, hop, 6161U, graincheck::SideMode::Zeros), false, 3, 717U);
+    CHECK(silent.transformsLastHop == 0);
+    CHECK(silent.transformsExecuted == 0);
+
+    /* Content never decides: a zero-valued B on a present sidechain still runs every transform —
+       the skip belongs to the layout, never to the signal (D-044). */
+    const auto zeroPresent = graincheck::runSideRun(
+        factory, length, hop, channels,
+        graincheck::makeSide(channels, hop, 6161U, graincheck::SideMode::Zeros), true, 1, 717U);
+    CHECK(zeroPresent.transformsLastHop == 6);
+}
+
+TEST_CASE("grain engine the shared B pointer is bit-identical, and the silent layout emits exact "
+          "zeros",
+          "[grain-engine]")
+{
+    DftFactory factory;
+    constexpr int length = 1024;
+    constexpr int hop = 256;
+    constexpr int channels = 2;
+    constexpr int hops = 24;
+
+    const auto shared = graincheck::runSideRun(
+        factory, length, hop, channels,
+        graincheck::makeSide(channels, hop, 6161U, graincheck::SideMode::SharedPointer), true,
+        hops, 818U);
+    const auto copies = graincheck::runSideRun(
+        factory, length, hop, channels,
+        graincheck::makeSide(channels, hop, 6161U, graincheck::SideMode::EqualCopies), true, hops,
+        818U);
+    REQUIRE(shared.out.size() == copies.out.size());
+    for (std::size_t c = 0; c < shared.out.size(); ++c)
+    {
+        INFO("channel " << c);
+        CHECK(shared.out[c] == copies.out[c]);
+    }
+
+    const auto distinct = graincheck::runSideRun(
+        factory, length, hop, channels,
+        graincheck::makeSide(channels, hop, 6161U, graincheck::SideMode::Distinct), true, hops,
+        818U);
+    CHECK(shared.out[1] != distinct.out[1]);
+
+    const auto silent = graincheck::runSideRun(
+        factory, length, hop, channels,
+        graincheck::makeSide(channels, hop, 6161U, graincheck::SideMode::Zeros), false, hops, 818U);
+    const auto zeroFull = graincheck::runSideRun(
+        factory, length, hop, channels,
+        graincheck::makeSide(channels, hop, 6161U, graincheck::SideMode::Zeros), true, hops, 818U);
+    for (std::size_t c = 0; c < silent.out.size(); ++c)
+    {
+        INFO("channel " << c);
+        CHECK(std::all_of(silent.out[c].begin(), silent.out[c].end(),
+                          [](float s) { return s == 0.0f; }));
+        CHECK(silent.out[c] == zeroFull.out[c]);
+    }
+}

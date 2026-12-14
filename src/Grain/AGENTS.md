@@ -12,6 +12,21 @@ against `fft::Dft` and `fft::JuceFft`.
 push both → extract both windowed → forward both → multiplyHalfSpectrum → inverse → emitAndAdd
 ```
 
+Two schedule variants ride above that sequence (`D-051`), and neither touches the emit order — a per-channel
+`emitAndAdd` every hop **is** the latency model:
+
+* **Shared B spectrum** (`D-019`, implemented by M7 `04`): one B forward per *distinct* `b[c]` address per hop;
+  a slot whose pointer repeats the one already forwarded reuses that spectrum. `spectrumB` is written only by
+  the B forward and read only by the multiply, and the first slot's forward precedes every read. Distinct
+  pointers run their own forwards — at `(2, 2, 2)` the loop is the five-call path byte-for-byte.
+  `transformsExecuted()` / `transformsLastHop()` assert the aliasing instead of assuming it: the count is
+  3 per channel, minus one per aliased slot (`F-046`: −15.4 % of a `(2, 1, 2)` hop).
+* **Layout-silent B** (`EngineConfig::sidechainPresent == false` — resolved `chB == 0`, `D-002`): the hop runs
+  `emitAndAdd` only, against the all-+0.0f impulse `prepare` wrote and no silent hop overwrites; the pushes,
+  extracts, forwards, multiply and inverse all produce zero from the layout, so they are skipped and the wet
+  stream is exact zeros. Decided at prepare, never from samples — a routed sidechain carrying zeros still does
+  every transform (a leg pins the counter at 3 per channel; `D-044` stays refused).
+
 `grain::TransformFactory::create(int sizeF)` is the only injection point; the engine cannot build its
 own backend, because the JUCE implementation is a separate library.
 

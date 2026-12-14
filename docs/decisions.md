@@ -25,7 +25,7 @@ superseded rule is not restated: the surviving rule says what applies, and the S
 | D-016 | Level normalizer: chain position, gate, values, non-finite rule | Accepted (M3); measured |
 | D-017 | The channel rule: broadcast, asymmetric rejected, ceiling 8 | Accepted (M4); mono-main row superseded by D-018 |
 | D-018 | Mono main consolidates the sidechain to a mono mean | Accepted (M4); fold measured at +1.558 dB |
-| D-019 | Shared-spectrum optimisation: deferred, the seam already fits | Accepted (M4); no code change |
+| D-019 | Shared-spectrum optimisation: deferred, the seam already fits | Accepted (M4); **implemented by M7 `04` (2026-12-14, `D-051`)** |
 | D-020 | Independent per-channel normalisation stays | Accepted (M4); open behind a measurement |
 | D-021 | The layout gate: two rules above `resolve`, refusals named | Accepted (M4); measured |
 | D-022 | Prepare-time sizing: named floor, seven-field key, measured footprint | Accepted (M4); measured |
@@ -727,6 +727,7 @@ consolidation would compete for the same family. Whether any of it is audible is
 ## D-019 — Shared-spectrum optimisation: deferred, because the seam already fits
 
 **Status:** Accepted (M4). No code change; the work moves to wherever a cost figure for it will come from.
+**Implemented by M7 `04` (2026-12-14)** on the predicted route: `D-051` carries the shape, `F-046` the figures.
 
 **Decision.** Nothing is added to `EngineConfig` or `processHop`. Both eventual routes are additive — pointer equality
 needs no signature at all, and `EngineConfig` is a plain aggregate taken by const reference with every engine built from
@@ -3269,3 +3270,61 @@ same vector width the compiler already uses.
 that changes what the loops are fed; or a widened main bus (`D-021 B`) that moves the loops' working
 set across a cache cliff. The digest pins in `GrainEngineTests` are the standing guard for any of
 those: they fail on a bit, which is exactly the regression shape a hand-written vector path brings.
+
+## F-046 — Pointer-equality sharing and the layout-silent skip: −15.4 % of a `(2,1,2)` hop, −98.3 % of a silent one, byte-identical where it claims to be
+
+**Status:** Finding (M7 `04`, 2026-12-14). Dev host Pi (aarch64, gcc 12.2, `-O3` release, asserts live), FFTW
+named by a user-local unversioned soname (the host ships only `libfftw3f.so.3`; `D-040`'s identity rule), every
+arm run alone. The screening container's gcc-13 figures (`F-042`, `F-045`) were not re-run: this host is not that
+container, and per the plan's figure rule its percentages are its own.
+
+* **The committed engine was geometry-blind, as expected.** `CpuBaseline spectra` at `HEAD`: shared-pointer and
+  distinct-pointer medians at the shipped default are the same figure (485.8–489.2 vs 483.4–488.0 µs/hop, three
+  sweeps of 7 interleaved 200-hop batches — within each other's spread). Pointer identity changed nothing
+  because nothing looked at it.
+* **Arm (a) fires at its predicted size.** After: shared medians 407.6–415.7 vs distinct 482–484 µs/hop,
+  **−15.4 %** — one transform of six gone, inside the ~15 % ceiling (`F-042`'s split, `04` §1), counter 5
+  against 6. The `(2, 2, 2)` control did not move beyond noise (479.5 → 478.3 µs p50) and stayed at 6
+  transforms: the untouched path stayed untouched.
+* **Arm (B) is the bigger figure and the smaller exposure.** The layout-silent `(2, 0, 2)` hop —
+  emit-and-add against prepare's all-+0.0f impulse, nothing else — runs 8.2 µs at the shipped default
+  (0.30 % of one core) against 479 µs: **−98.3 %**. What remains is the accumulator's emit and the scheduler's
+  clock; the emit path *is* the latency model, so nothing about `R` moved.
+* **Witnesses, and what went red.** Three new legs: counters 6/5/0 with the routed-zeros arm pinned at 6;
+  shared-pointer-vs-equal-copies bit-identity (oracle at `L=1024`, `JuceFft` at the shipped default and a
+  corner); silent output exact zeros, equal to the full-arithmetic output. Arms: unconditional sharing (the
+  pointer check deleted) reddened both digest pins, the counter leg and the identity leg's sensitivity check;
+  moving `emitAndAdd` before the inverse reddened both digest pins and both delta-anchor legs while reported
+  `latencySamples` stayed green — the shape legs watch the order, the figure leg does not, the split `05`
+  inherits. All arms reverted green (witness filter 5/5; quick 366/366, long 2/2 on this host).
+* **A mutation-revert trap.** Restoring a mutated source with `cp`/`mv` carries the backup's older mtime and
+  ninja answers "no work to do" — the witness then reruns against the mutated binary and a clean revert looks
+  red. `touch` the restored file before the rebuild.
+
+## D-051 — `04` takes both arms: pointer equality inside the hop, and a prepare-time silent-layout skip kept out of `D-044`'s way
+
+**Status:** Decided (M7 `04`, 2026-12-14), discharging `D-019`'s implementation duty.
+
+**Decision.**
+
+1. **Pointer equality, exactly as `D-019` predicted.** Within a hop the grain engine forwards B once per
+   distinct `b[c]` address and reuses the spectrum on a match — `spectrumB` is written only by the B forward
+   and read only by the multiply, and the first slot's forward precedes every multiply that reads it. The
+   safety argument is `D-019`'s own — same bytes through a deterministic transform — leg-tested, and the arm
+   that deletes the check reddens the digest pins (`F-046`). A scheduler that stops aliasing loses the win and
+   the counters (`transformsExecuted()`, `transformsLastHop()`) say so: the "asserted, not assumed" clause,
+   discharged. `EngineConfig` gains no sharing flag; the pointers are the fact.
+2. **`EngineConfig::sidechainPresent`, derived by `HopScheduler::prepare` from the side width it resolves** —
+   false only when every B slot lands on `kSilentSource`, the `chB == 0` state `D-002` exposes. The scheduler
+   owns the fact because it owns the map; the shell's `ChainConfig` agrees by construction. In the silent
+   state the grain engine runs only the emit-and-add, and the wet stream is exact zeros. **This is not
+   `D-044`'s fast path:** CPU varies with the layout, never with samples — a routed sidechain carrying literal
+   zeros still runs all three transforms per channel, and a leg pins that counter at 3 per channel. Content
+   comparison remains refused (`04` §0 C).
+3. **Signed zeros, as `04` §0 C stated up front.** The silent path's output is exact +0.0f through the
+   accumulator — numerically identical to the full arithmetic's zero output. The bitwise claim is held where
+   the data is non-zero (the shared-pointer route); the zero case is asserted as values, both legs printed.
+
+**What reopens.** A scheduler that stops handing shared pointers costs the win, loudly — that tripwire is the
+design, not a reopen. Attaching the skip to a live-but-quiet sidechain is `D-044`'s question and stays refused
+until someone prices the level stage's reaction.

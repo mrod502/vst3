@@ -120,6 +120,21 @@ threshold it will mostly not clear; `04`'s ceiling is 1 of 6 transforms ≈ 15 %
 (overlap-add + padding, the FFT cannot move without look-ahead) is **4.6 % at the shipped default,
 10.2 % at the top corner** — the movable fraction `D-043` is decided against.
 
+## 3.1 B-side geometries of one hop (M7 `04`, `F-046`, `D-051`)
+
+Shipped default (8192, 128), stereo main; medians of 7 interleaved 200-hop batches (`CpuBaseline spectra`),
+dev host Pi (aarch64, gcc 12.2, `-O3`, FFTW via a user-local unversioned soname), run alone. `(2, 0, 2)` is
+the layout-silent sidechain whose hop runs only emit-and-add. Screening-container legs outstanding (§6).
+
+| B side | transforms/hop before → after | hop µs before → after |
+|---|---|---|
+| distinct pointers `(2, 2, 2)` | 6 → 6 (control) | 486 → 483 (noise) |
+| shared pointer `(2, 1, 2)` | 6 → **5** | 486 → **408 (−15.4 %)** |
+| layout-silent `(2, 0, 2)` | 6 → **0** | 479 → **8.2 (−98.3 %, 0.30 % of a core)** |
+
+Before-figures come from the committed engine run with a pre-counter instrument, so its count is by code
+(3 per channel); the shared and distinct arms measured equal there — geometry was invisible until `04`.
+
 ## 4. Adapter attribution
 
 The forwards/inverse columns include `JuceFft`'s copy-in/copy-out and scale passes (~4 F element

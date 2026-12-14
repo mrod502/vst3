@@ -128,6 +128,10 @@ inline engine::SchedulerConfig makeSchedulerConfig(const ChainConfig& chain)
     engineConfig.latencySamples = chain.hop;
     engineConfig.grainLength = chain.grainLength;
     engineConfig.irLength = chain.irLength;
+    /* chB == 0 is the one layout where every B slot reads the silent source (D-002); the flag
+       tells the engine its B side is zero for the life of this prepare. HopScheduler derives
+       the same fact from the side width it validates, so the two cannot disagree. */
+    engineConfig.sidechainPresent = chain.sidechainChannels > 0;
 
     engine::SchedulerConfig schedulerConfig;
     schedulerConfig.engine = engineConfig;

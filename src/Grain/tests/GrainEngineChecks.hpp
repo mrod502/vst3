@@ -600,4 +600,89 @@ inline void expectBlockSizeInvariance(const grain::TransformFactory& factory, co
         CHECK(out[q] == baseline[q]);
     }
 }
+
+/* ---- M7 item 04: B-side geometries, driven the way HopScheduler hands them ---- */
+
+enum class SideMode
+{
+    Distinct,     ///< one buffer per slot, one pointer per slot
+    SharedPointer,///< every slot points at the first buffer — the (2,1,2) alias
+    EqualCopies,  ///< one buffer per slot, all holding the same bytes as the first
+    Zeros,        ///< every slot reads zeros, as the scheduler's silence buffer does
+};
+
+struct Side
+{
+    std::vector<std::vector<float>> buffers;
+    std::vector<const float*> ptrs;
+};
+
+inline Side makeSide(int channels, int hop, unsigned seed, SideMode mode)
+{
+    Side side;
+    side.buffers.push_back(noise(static_cast<std::size_t>(hop), seed));
+    if (mode == SideMode::Zeros)
+        std::fill(side.buffers.back().begin(), side.buffers.back().end(), 0.0f);
+    for (int c = 1; c < channels; ++c)
+    {
+        if (mode == SideMode::Distinct)
+            side.buffers.push_back(noise(static_cast<std::size_t>(hop),
+                                         seed + static_cast<unsigned>(c)));
+        else
+            side.buffers.push_back(side.buffers.front());
+    }
+    for (int c = 0; c < channels; ++c)
+        side.ptrs.push_back(mode == SideMode::SharedPointer
+                                ? side.buffers.front().data()
+                                : side.buffers[static_cast<std::size_t>(c)].data());
+    return side;
+}
+
+struct SideRun
+{
+    std::vector<std::vector<float>> out;
+    int transformsLastHop = 0;
+    std::uint64_t transformsExecuted = 0;
+};
+
+/** One prepare geometry driven for `hops` deterministic noise hops across `channels`; the same
+    inputs for every mode, so outputs of two runs are comparable byte for byte. */
+inline SideRun runSideRun(grain::TransformFactory& factory, int length, int hop, int channels,
+                          const Side& side, bool sidechainPresent, int hops, unsigned seedA)
+{
+    grain::GrainConvolutionEngine engine(factory);
+    auto config = configFor(length, hop, 0, channels);
+    config.sidechainPresent = sidechainPresent;
+    engine.prepare(config);
+
+    SideRun run;
+    run.out.resize(static_cast<std::size_t>(channels));
+    for (int k = 0; k < hops; ++k)
+    {
+        std::vector<std::vector<float>> inA;
+        std::vector<const float*> aPtrs;
+        std::vector<std::vector<float>> scratch;
+        std::vector<float*> outPtrs;
+        for (int c = 0; c < channels; ++c)
+        {
+            inA.push_back(noise(static_cast<std::size_t>(hop),
+                                seedA * 100003U + static_cast<unsigned>(k * channels + c)));
+            scratch.push_back(std::vector<float>(static_cast<std::size_t>(hop), 0.0f));
+        }
+        for (const auto& v : inA)
+            aPtrs.push_back(v.data());
+        for (auto& v : scratch)
+            outPtrs.push_back(v.data());
+        engine.processHop(aPtrs.data(), side.ptrs.data(), outPtrs.data(), channels);
+        for (int c = 0; c < channels; ++c)
+        {
+            auto& dst = run.out[static_cast<std::size_t>(c)];
+            const auto& src = scratch[static_cast<std::size_t>(c)];
+            dst.insert(dst.end(), src.begin(), src.end());
+        }
+    }
+    run.transformsLastHop = engine.transformsLastHop();
+    run.transformsExecuted = engine.transformsExecuted();
+    return run;
+}
 }

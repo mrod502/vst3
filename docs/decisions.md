@@ -3328,3 +3328,19 @@ container, and per the plan's figure rule its percentages are its own.
 **What reopens.** A scheduler that stops handing shared pointers costs the win, loudly — that tripwire is the
 design, not a reopen. Attaching the skip to a live-but-quiet sidechain is `D-044`'s question and stays refused
 until someone prices the level stage's reaction.
+
+## D-043 — Spike flattening is an option: `05` builds the backend behind the switch, the shipped case is zero-latency, and the selector is a later milestone
+
+**Status:** Decided (the user, 2026-12-14), discharging `05`'s gate.
+
+**Decision.** The spike-flattening schedule becomes a switch and `05` is the **backend behind it, not the
+switch**. A future milestone exposes a `look-ahead` selector controlling that backend; the latency-free case
+is its **0 ms** position, and `05` assumes that case as the **default**: what ships after `05` behaves as
+0 ms — the movable stages (overlap-add + padding, the `F-042` 4.6 %/10.2 % movable fraction) move inside the
+emit horizon, no work buys look-ahead, and no host-visible latency figure changes. The look-ahead side of the
+switch exists only so the selector will have something to drive; it ships dark until the selector exists.
+
+**Consequence for `05`.** Its arm question — timing-neutral-only versus pipelined-with-look-ahead — is
+answered as *both, with 0 ms bound as the default and the only shipped behaviour*; its criteria are measured
+on the 0-latency default, its OfflineRender legs may exercise the other side as a dark-path leg only, and it
+adds no parameter, no UI and no `R` change (the selector's decision entry comes with its own milestone).

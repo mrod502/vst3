@@ -228,6 +228,8 @@ public:
 
     int latencySamples() const override { return latency; }
 
+    void processPending() noexcept override { ++pendingSteps; }
+
     void processHop(const float* const* aIn, const float* const* bIn, float* const* out,
                     int numChannels) override
     {
@@ -260,6 +262,7 @@ public:
     std::vector<const float*> bPointers;
     int hop = 0;
     int latency = 0;
+    int pendingSteps = 0; ///< M7 05: how often the scheduler asked for the deferred step
 };
 
 int hopsFired(const TapEngine& tap, int processed) noexcept
@@ -1090,4 +1093,46 @@ TEST_CASE("an A side narrower than the processed count broadcasts too", "[schedu
         }
         streamStart += run.delivered[callback];
     }
+}
+
+TEST_CASE("the scheduler steps the engine's deferred work once per non-empty callback",
+          "[scheduler]")
+{
+    // M7 05: processPending is where the deferred overlap-add gets paid — after ingest and
+    // before this callback's hops. Zero-length callbacks touch nothing, so they do not step.
+    TapEngine engine;
+    engine::SchedulerConfig config;
+    config.engine.hop = 64;
+    config.engine.latencySamples = 64;
+    config.engine.maxChannels = 1;
+    config.channels = 1;
+    config.sidechainChannels = 1;
+    config.maxHostBlock = 512;
+    config.map = engine::ChannelMap::resolve(1, 1, 1).map;
+
+    engine::HopScheduler scheduler(engine);
+    scheduler.prepare(config);
+
+    const std::vector<int> blocks = interleaveZeros({64, 17, 64, 0, 128, 256});
+    std::vector<float> in(2048);
+    std::vector<float> out(2048, -1.0f);
+    for (std::size_t i = 0; i < in.size(); ++i)
+        in[i] = static_cast<float>(i) * 0.001f;
+
+    int nonEmpty = 0;
+    int position = 0;
+    for (const int block : blocks)
+    {
+        const float* aIn = in.data() + position;
+        const float* bIn = in.data() + position;
+        float* outPtr = out.data() + position;
+        scheduler.process(&aIn, &bIn, &outPtr, 1, block);
+        if (block > 0)
+            ++nonEmpty;
+        position += block;
+    }
+
+    CHECK(nonEmpty == 5);
+    CHECK(engine.pendingSteps == nonEmpty);
+    CHECK(hopsFired(engine, 1) > 0); ///< not vacuous: hops did share these callbacks
 }

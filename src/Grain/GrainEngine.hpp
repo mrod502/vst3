@@ -30,20 +30,24 @@ public:
 
 /** Mode 1: windowed grains of A and B, linearly cross-convolved by FFT, overlap-added.
 
-    Per hop, per channel:
-
-    push both signals; extract the windowed, zero-padded grain of each; forward both; multiply
-    the half-spectra out-of-place; inverse; overlap-add and emit.
+    Per hop, per channel: push both signals; extract the windowed, zero-padded grain of each;
+    forward both; multiply the half-spectra out-of-place; inverse; emit-and-stage (the add is
+    deferred — OlaAccumulator, M7 05).
 
     The B side is computed once per distinct b pointer within a hop (D-019). A slot given a
     pointer another slot already transformed has the same bytes in its history, and spectrumB
     outlives the loop iteration it was written in — the multiply is its only reader — so the
-    aliased slot skips its own extract and forward, byte-identically. When prepared with
-    sidechainPresent == false, a hop convolves against layout silence (D-002): the pushes,
-    extracts, both forwards, the multiply and the inverse are all skipped — a zero B makes the
-    product and its inverse zero, and the history only feeds the skipped extracts — and only
-    the emit-and-add runs, so the accumulator's order, which is the latency model, stays
-    exactly as written.
+    aliased slot skips its own extract and forward, byte-identically.
+
+    When prepared with sidechainPresent == false, a hop convolves against layout silence
+    (D-002): the pushes, extracts, both forwards, the multiply and the inverse are all skipped
+    — a zero B makes the product and its inverse zero — and only the emit runs, staging nothing,
+    so the accumulator's order, which is the latency model, stays exactly as written.
+
+    M7 05 flattens the spike: each hop flushes the previous grain's staged add before its own
+    emit, stages its impulse where the add used to run, and processPending applies the staged
+    add in the callbacks between boundaries. The emitted stream is byte-identical because the
+    one-grain staging window keeps per-slot order ascending in grain index, as the add did.
 
     Time origin: a grain starting at s is complete at real time s+L and its result sample j is
     emitted at output position s+L+j, so the physical wet delay is exactly L and the engine adds
@@ -78,6 +82,16 @@ public:
     void processHop(const float* const* a, const float* const* b, float* const* out,
                     int numChannels) override;
 
+    /** M7 05: apply every channel's staged overlap-add in full; see engine::Engine::processPending. */
+    void processPending() noexcept override;
+
+    /** The deferral's c5 witnesses, summed over channels: staged == applied + pending at every
+        point, and reset moves pending work to discarded rather than letting it leak. */
+    std::uint64_t deferredStaged() const noexcept;
+    std::uint64_t deferredApplied() const noexcept;
+    std::uint64_t deferredDiscarded() const noexcept;
+    int deferredPending() const noexcept;
+
     /** F, the transform size derived from L. */
     int transformSize() const noexcept { return sizeFValue; }
 
@@ -100,7 +114,8 @@ public:
         double forwardNs = 0.0;
         double multiplyNs = 0.0;
         double inverseNs = 0.0;
-        double olaNs = 0.0;
+        double olaNs = 0.0;   ///< emit-and-stage at the boundary; the add itself moved to drainNs
+        double drainNs = 0.0; ///< staged-add application: processPending steps and boundary flushes
         std::uint64_t hopCalls = 0;
     };
 

@@ -21,9 +21,8 @@ class GrainHistory
 public:
     /** @param grainLength L, a multiple of hop.
         @param hop         H, the step between successive extractions.
-        @param sizeF       F, a power of two >= 2L-1; only the [L, F) tail of the destination is
-                           sized by it, so the transform that consumes the result never reuses
-                           the previous hop's padding. */
+        @param sizeF       F, a power of two >= 2L-1; sizes the destination, whose unwritten
+                           [L, F) tail must already hold the zeros prepare left there. */
     void prepare(int grainLength, int hop, int sizeF);
 
     /** Zeroes the history and restarts the counter, so a re-prepared engine cannot leak the
@@ -33,7 +32,8 @@ public:
     /** @param count must be H. */
     void push(const float* x, int count) noexcept;
 
-    /** dst[0, L) = window[i] · x[t-L+i]; dst[L, F) = 0.
+    /** dst[0, L) = window[i] · x[t-L+i]. dst[L, F) is not written: the one-time zeroing at
+        prepare stands, because an IFft never writes its input (M7 05, Grain/AGENTS.md).
 
         Absolute indices below zero read as silence, which is what makes the first grain after
         reset (start H-L < 0) fall out of the same code path instead of needing a special case. */

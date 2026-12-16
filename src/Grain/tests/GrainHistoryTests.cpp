@@ -1,6 +1,5 @@
 #include "AllocationWatch.hpp"
 
-#include <Dft.hpp>
 #include <GrainHistory.hpp>
 #include <Window.hpp>
 
@@ -165,21 +164,24 @@ TEST_CASE("GrainHistory startup grains read negative history as silence, unpoiso
     }
 }
 
-TEST_CASE("GrainHistory padding tail is exactly zero, including after a transform clobbers it",
+TEST_CASE("GrainHistory extractWindowed writes only the grain, the padding sentinel survives",
           "[grainHistory]")
 {
+    // M7 05 replaced the per-hop padding fill with a one-time zeroing at prepare. The contract
+    // is now "extract never touches [L, F)"; the guarantee that the padding stays zero moved to
+    // the IFft input-integrity legs (a re-zeroing here would hide a backend that scribbles it).
     const int length = 64;
     const int hop = 16;
     const int sizeF = 256;
+    constexpr float kSentinel = -1234.5F;
     const grain::GrainWindow window(length, grain::GrainWindow::Kind::PeriodicHann);
-    const fft::Dft dft(sizeF);
 
     grain::GrainHistory history;
     history.prepare(length, hop, sizeF);
 
-    std::vector<float> dst(static_cast<std::size_t>(sizeF), kPoison);
-    std::vector<float> bins(static_cast<std::size_t>(sizeF + 2), kPoison);
+    std::vector<float> dst(static_cast<std::size_t>(sizeF), kSentinel);
     const auto source = ramp(hop, 5);
+    float grainEnergy = 0.0f;
 
     for (int block = 0; block < 30; ++block)
     {
@@ -189,20 +191,13 @@ TEST_CASE("GrainHistory padding tail is exactly zero, including after a transfor
         for (int i = length; i < sizeF; ++i)
         {
             INFO("block=" << block << " pad i=" << i);
-            CHECK(dst[static_cast<std::size_t>(i)] == 0.0f);
+            CHECK(dst[static_cast<std::size_t>(i)] == kSentinel);
         }
-
-        // An in-place backend overwrites the padding it is handed; the next extraction must
-        // re-zero rather than inherit it.
-        std::fill_n(dst.begin() + length, sizeF - length, kPoison);
-        dft.forward(dst.data(), bins.data());
-        history.extractWindowed(window.data(), dst.data());
-        for (int i = length; i < sizeF; ++i)
-        {
-            INFO("after forward, block=" << block << " pad i=" << i);
-            CHECK(dst[static_cast<std::size_t>(i)] == 0.0f);
-        }
+        for (int i = 0; i < length; ++i)
+            grainEnergy += std::abs(dst[static_cast<std::size_t>(i)]);
     }
+
+    CHECK(grainEnergy > 0.0f); ///< not vacuous: [0, L) really was written while [L, F) held
 }
 
 TEST_CASE("GrainHistory reset restarts the grain exactly as a fresh instance",
@@ -237,8 +232,10 @@ TEST_CASE("GrainHistory reset restarts the grain exactly as a fresh instance",
     const auto fresh = run(false);
     const auto reused = run(true);
     REQUIRE(fresh.size() == reused.size());
+    // [0, L) is the region extract owns (M7 05); dst beyond it keeps the caller poison
+    // untouched, and the padding-zero guarantee belongs to the sentinel leg, not here.
     for (std::size_t g = 0; g < fresh.size(); ++g)
-        for (std::size_t i = 0; i < fresh[g].size(); ++i)
+        for (std::size_t i = 0; i < static_cast<std::size_t>(length); ++i)
         {
             INFO("grain=" << g << " i=" << i);
             CHECK(fresh[g][i] == reused[g][i]);

@@ -17,8 +17,12 @@ namespace fft
     may ever read them back — a caller that leaves them unwritten cannot change a result.
 
     Buffers are caller-owned and never aliased to each other. Constructing an implementation
-    may allocate; forward and inverse allocate nothing, take no lock, and touch nothing but
-    their arguments and their own pre-built state, so they are audio-thread safe. */
+    may allocate; forward and inverse allocate nothing, take no lock, touch nothing but their
+    arguments and their own pre-built state, and are therefore audio-thread safe.
+
+    Inputs are read-only — writing through `in`/`bins` is a contract violation, not a style
+    point: `src/Grain` zeroes its analysis padding once per prepare and relies on the
+    transform never dirtying it (M7 05). Both in-tree backends carry input-integrity legs. */
 class IFft
 {
 public:

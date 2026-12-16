@@ -78,6 +78,11 @@ void MixEngine::snapRamps() noexcept
     bypassRamp.snap();
 }
 
+void MixEngine::processPending() noexcept
+{
+    inner->processPending();
+}
+
 void MixEngine::reset()
 {
     inner->reset();

@@ -16,6 +16,10 @@ struct EngineConfig
     ///< False only when the resolved map puts every B slot on kSilentSource (chB == 0, D-002):
     ///  every B pointer is then the scheduler's silent buffer for the life of this prepare, so an
     ///  engine may skip work a zero B would zero anyway — the output and the emit order unchanged.
+
+    int lookAheadHops = 0;
+    ///< Declared look-ahead in hops; only 0 is implemented. A non-zero figure is `D-043`'s dark
+    ///  side and engines reject it at prepare until the selector milestone builds its driver.
 };
 
 /** Processing step driven by the scheduler at a fixed hop.
@@ -61,5 +65,10 @@ public:
     */
     virtual void processHop(const float* const* a, const float* const* b,
                             float* const* out, int numChannels) = 0;
+
+    /** Apply one step of work this engine staged during earlier hops, if it defers any (M7 05).
+        The scheduler calls it once per non-empty callback, before that callback's hops; engines
+        that defer nothing, which includes mode 2, inherit the no-op. Allocates nothing. */
+    virtual void processPending() noexcept {}
 };
 }

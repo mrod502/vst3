@@ -140,6 +140,11 @@ void HopScheduler::process(const float* const* aIn, const float* const* bIn,
     for (int channel = 0; channel < config.sidechainChannels; ++channel)
         inputB[channel].write(bIn != nullptr ? bIn[channel] : silence.data(), arrived);
 
+    /* One step of the engine's staged work before this callback's hops run (M7 05): an
+       interstitial callback pays the deferred overlap-add; a callback that fires hops flushes
+       its own predecessor inside processHop, which is the structural case at hostBlock >= H. */
+    engine->processPending();
+
     while (holdsFullHop())
     {
         for (int channel = 0; channel < config.channels; ++channel)

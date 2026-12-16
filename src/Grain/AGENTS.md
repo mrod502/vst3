@@ -9,11 +9,13 @@ against `fft::Dft` and `fft::JuceFft`.
 `grain::GrainConvolutionEngine final : engine::Engine`. Per hop, per channel:
 
 ```
-push both → extract both windowed → forward both → multiplyHalfSpectrum → inverse → emitAndAdd
+push both → extract both windowed → forward both → multiplyHalfSpectrum → inverse → emitAndStage
 ```
 
+The staged add is not paid at the boundary: `processPending()` drains it between callbacks and
+`processHop` flushes what remains before the next emit reads the slots it covers (M7 `05`, `D-043`).
 Two schedule variants ride above that sequence (`D-051`), and neither touches the emit order — a per-channel
-`emitAndAdd` every hop **is** the latency model:
+emit-then-stage every hop **is** the latency model:
 
 * **Shared B spectrum** (`D-019`, implemented by M7 `04`): one B forward per *distinct* `b[c]` address per hop;
   a slot whose pointer repeats the one already forwarded reuses that spectrum. `spectrumB` is written only by
@@ -22,7 +24,8 @@ Two schedule variants ride above that sequence (`D-051`), and neither touches th
   `transformsExecuted()` / `transformsLastHop()` assert the aliasing instead of assuming it: the count is
   3 per channel, minus one per aliased slot (`F-046`: −15.4 % of a `(2, 1, 2)` hop).
 * **Layout-silent B** (`EngineConfig::sidechainPresent == false` — resolved `chB == 0`, `D-002`): the hop runs
-  `emitAndAdd` only, against the all-+0.0f impulse `prepare` wrote and no silent hop overwrites; the pushes,
+  `emitOnly` only — nothing is staged on that layout, so the deferral counters stay 0 from prepare onward;
+  the pushes,
   extracts, forwards, multiply and inverse all produce zero from the layout, so they are skipped and the wet
   stream is exact zeros. Decided at prepare, never from samples — a routed sidechain carrying zeros still does
   every transform (a leg pins the counter at 3 per channel; `D-044` stays refused).
@@ -33,7 +36,7 @@ own backend, because the JUCE implementation is a separate library.
 | Piece | Contract |
 |---|---|
 | `GrainHistory` | last `L` samples of one signal on one channel; `extractWindowed` writes `dst[0,L) = w[i]·x[t−L+i]` and zeroes `dst[L,F)`. Absolute indices below zero read as silence, so the first grain needs no special case |
-| `OlaAccumulator` | emit `H` at head → zero them → advance head by `H` → add `scale·y[0,2L−1)`. **That order is the latency model** |
+| `OlaAccumulator` | emit `H` at head → zero them → advance head by `H` → stage `scale·y[0,2L−1)` at the new head; `applyPending(max)` / `flushPending()` run the add later, ascending slot order, one staged grain at a time, from a staging ring of capacity `F` per channel. **That front order is the latency model**; `staged = applied + pending` holds at every point, `reset()` discards and counts (`elementsDiscarded`). Silent layouts call `emitOnly` and stage nothing |
 | `GrainWindow` | periodic Hann `0.5·(1 − cos(2πi/L))`, built in `double`, cast once. `colaSumAtPhase` / `idealColaSum` = `L/(2H)` — the taper `src/LiveIr` conditions an IR snapshot with |
 | `RingSpan` | shared power-of-two wrap arithmetic, so no caller open-codes a mask — reused by `src/Convolve` and `src/LiveIr`, each of which links this library for it and changes nothing here |
 

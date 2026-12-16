@@ -105,6 +105,15 @@ TEST_CASE("JuceFft: host callback size never reaches the DSP", "[grain-engine-ju
     graincheck::expectBlockSizeInvariance(factory, Case{512, 128});
 }
 
+TEST_CASE("JuceFft: deferral counters balance, the silent layout stages nothing, look-ahead is "
+          "rejected",
+          "[grain-engine-juce]")
+{
+    graincheck::expectDeferralAccounting(factory, Case{512, 128});
+    graincheck::expectSilentLayoutStagesNothing(factory, Case{512, 128});
+    graincheck::expectLookAheadRejected(factory);
+}
+
 TEST_CASE("The platform transform and the oracle produce the same stream", "[grain-engine-juce]")
 {
     // The check that pins the gain calibration specifically: both engines run the same arithmetic

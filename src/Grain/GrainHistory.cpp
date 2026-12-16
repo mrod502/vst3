@@ -60,6 +60,9 @@ void GrainHistory::extractWindowed(const float* window, float* dst) const noexce
         dst[unavailable + span.firstCount + i] =
             window[unavailable + span.firstCount + i] * ring[static_cast<std::size_t>(i)];
 
-    std::fill_n(dst + grainLengthValue, sizeFValue - grainLengthValue, 0.0f);
+    /* dst[L, F) is deliberately untouched (M7 05): prepare zeroes it once and an IFft never
+       writes its input, so the padding is exactly zero at every transform without paying an
+       F-L fill at each hop boundary. The witnesses are the sentinel leg here and the
+       input-integrity legs at the Fft seam, not a re-zeroing that hides a broken backend. */
 }
 }

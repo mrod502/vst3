@@ -1,6 +1,7 @@
 #include "GrainEngine.hpp"
 
 #include <cassert>
+#include <limits>
 #include <stdexcept>
 
 #if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
@@ -50,6 +51,12 @@ void GrainConvolutionEngine::prepare(const engine::EngineConfig& config)
     if (config.maxChannels <= 0)
         throw std::invalid_argument("channel capacity must be positive");
 
+    /* The look-ahead arm of D-043 is dark: the seam exists so the selector milestone can drive
+       it, and until then a non-zero declaration would promise a latency re-phase this engine
+       does not run. Rejected here, validated before any member is assigned. */
+    if (config.lookAheadHops != 0)
+        throw std::invalid_argument("look-ahead is dark until its selector exists (D-043)");
+
     grainLengthValue = length;
     hopValue = hop;
     sizeFValue = nextPowerOfTwoAtLeast(2 * length - 1);
@@ -89,6 +96,50 @@ void GrainConvolutionEngine::reset()
     }
 }
 
+void GrainConvolutionEngine::processPending() noexcept
+{
+#if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+    auto lap = StageClock::now();
+#endif
+    for (Channel& channel : channels)
+        channel.ola.applyPending(std::numeric_limits<int>::max());
+#if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+    stageTimes.drainNs += nsSince(lap);
+#endif
+}
+
+std::uint64_t GrainConvolutionEngine::deferredStaged() const noexcept
+{
+    std::uint64_t total = 0;
+    for (const Channel& channel : channels)
+        total += channel.ola.elementsStaged();
+    return total;
+}
+
+std::uint64_t GrainConvolutionEngine::deferredApplied() const noexcept
+{
+    std::uint64_t total = 0;
+    for (const Channel& channel : channels)
+        total += channel.ola.elementsApplied();
+    return total;
+}
+
+std::uint64_t GrainConvolutionEngine::deferredDiscarded() const noexcept
+{
+    std::uint64_t total = 0;
+    for (const Channel& channel : channels)
+        total += channel.ola.elementsDiscarded();
+    return total;
+}
+
+int GrainConvolutionEngine::deferredPending() const noexcept
+{
+    int pending = 0;
+    for (const Channel& channel : channels)
+        pending += channel.ola.pendingElements();
+    return pending;
+}
+
 void GrainConvolutionEngine::processHop(const float* const* a, const float* const* b,
                                         float* const* out, int numChannels)
 {
@@ -107,10 +158,16 @@ void GrainConvolutionEngine::processHop(const float* const* a, const float* cons
     {
         for (int c = 0; c < numChannels; ++c)
         {
+            Channel& channel = channels[static_cast<std::size_t>(c)];
 #if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+            auto drain = StageClock::now();
+#endif
+            channel.ola.flushPending(); ///< never pending on this layout; the counters say so
+#if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+            stageTimes.drainNs += nsSince(drain);
             auto lap = StageClock::now();
 #endif
-            channels[static_cast<std::size_t>(c)].ola.emitAndAdd(impulse.data(), wetGain, out[c]);
+            channel.ola.emitOnly(out[c]);
 #if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
             stageTimes.olaNs += nsSince(lap);
 #endif
@@ -133,6 +190,17 @@ void GrainConvolutionEngine::processHop(const float* const* a, const float* cons
     {
         Channel& channel = channels[static_cast<std::size_t>(c)];
         const bool shareSpectrumB = (c > 0) && (b[c] == spectrumBSource);
+
+        /* The staged add of the previous hop must reach the ring before this emit reads the
+           slots it covers — the deadline backstop of M7 05, a no-op when processPending already
+           drained between the callbacks. */
+#if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+        auto drain = StageClock::now();
+#endif
+        channel.ola.flushPending();
+#if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
+        stageTimes.drainNs += nsSince(drain);
+#endif
 
 #if defined(ENTANGLE_GRAIN_STAGE_TIMERS)
         auto lap = StageClock::now();
@@ -171,7 +239,7 @@ void GrainConvolutionEngine::processHop(const float* const* a, const float* cons
         stageTimes.inverseNs += nsSince(lap);
         lap = StageClock::now();
 #endif
-        channel.ola.emitAndAdd(impulse.data(), wetGain, out[c]);
+        channel.ola.emitAndStage(impulse.data(), wetGain, out[c]);
 
         const int channelTransforms = 3 - (shareSpectrumB ? 1 : 0);
         transformsExecutedValue += static_cast<std::uint64_t>(channelTransforms);

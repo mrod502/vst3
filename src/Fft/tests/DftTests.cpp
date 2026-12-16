@@ -191,3 +191,25 @@ TEST_CASE("Dft inverse of the zero signal is exactly +0 everywhere", "[dft]")
         }
     }
 }
+
+TEST_CASE("Dft forward and inverse never write their input buffers", "[dft]")
+{
+    // M7 05: `src/Grain` zeroes its analysis padding once per prepare; a backend that wrote
+    // through `in`/`bins` would dirty it between hops. The promise belongs to the seam, so the
+    // witness lives here — for every implementation, this one on the oracle.
+    for (const int size : {8, 64, 512})
+    {
+        const fft::Dft dft(size);
+        auto in = makeInput(size, 771001U + static_cast<unsigned>(size));
+        const auto inCopy = in;
+        std::vector<float> bins(static_cast<std::size_t>(size) + 2, 0.0f);
+
+        dft.forward(in.data(), bins.data());
+        CHECK(in == inCopy);
+
+        const auto binsCopy = bins;
+        std::vector<float> out(static_cast<std::size_t>(size), 0.0f);
+        dft.inverse(bins.data(), out.data());
+        CHECK(bins == binsCopy);
+    }
+}

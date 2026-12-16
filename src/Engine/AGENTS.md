@@ -23,7 +23,12 @@ virtual int  latencySamples() const = 0;
 virtual int  wetDelaySamples() const { return latencySamples(); }
 virtual void processHop(const float* const* a, const float* const* b,
                         float* const* out, int numChannels) = 0;
+virtual void processPending() noexcept {}
 ```
+
+`processPending()` is the inter-callback step of deferred, deadline-safe work — the overlap-add a grain
+staged at the previous boundary (`05`, `D-043`). `HopScheduler` steps it once per non-empty callback,
+before that callback's hops; the default no-op keeps engines without deferral unchanged.
 
 `EngineConfig{sampleRate, hop, maxChannels, latencySamples, grainLength, irLength, sidechainPresent}` is
 the whole world view an Engine gets — each engine reads the length field that applies to it and leaves the

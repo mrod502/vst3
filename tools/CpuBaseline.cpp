@@ -247,6 +247,9 @@ std::unique_ptr<Measured> measure(const Row& row, int hopCount,
     {
         const auto start = Clock::now();
         engine->processHop(workA.data(), workB.data(), outPtrs.data(), row.chOut);
+        // One deferred step per callback, as HopScheduler pays it; without this the staged
+        // add silently lands back inside the very number this loop exists to flatten.
+        engine->processPending();
         out->workUs.push_back(
             std::chrono::duration<double, std::micro>(Clock::now() - start).count());
     }
@@ -268,11 +271,12 @@ void printRow(const Row& row, const Measured& m)
     const cpusweep::Deadline deadline = cpusweep::againstDeadline(m.all, periodUs);
 
     std::printf("m%d %gk L=%6d H=%4d (%d,%d,%d) processed=%d block=%3d %-6s | hop n=%-4zu"
-                " mean=%8.2f p50=%8.2f p99=%8.2f max=%8.2f | idle n=%-4zu mean=%6.2f max=%6.2f\n",
+                " mean=%8.2f p50=%8.2f p99=%8.2f max=%8.2f | idle n=%-4zu mean=%6.2f"
+                " p50=%6.2f p99=%6.2f max=%6.2f\n",
                 row.mode, row.rate / 1000.0, row.length, row.hop, row.chA, row.chB, row.chOut,
                 row.chOut, row.hostBlock,
                 nameOf(row.role), m.hop.n, m.hop.meanUs, m.hop.p50Us, m.hop.p99Us, m.hop.maxUs,
-                m.idle.n, m.idle.meanUs, m.idle.maxUs);
+                m.idle.n, m.idle.meanUs, m.idle.p50Us, m.idle.p99Us, m.idle.maxUs);
     std::printf("    processHop alone: mean=%8.2f p99=%8.2f max=%8.2f us -> %5.2f%% of one core"
                 " | period=%8.1f us  p99=%5.1f%% max=%5.1f%%  %s  (hop median %.2f us, ratio to max"
                 " %.2fx)\n",
@@ -471,19 +475,23 @@ void stageTable(const grain::TransformFactory& factory)
         {
             const auto start = Clock::now();
             engine.processHop(in.data(), b.data(), out.data(), 2);
+            // The drain is inter-callback work in the shipped shape; step it here so the
+            // "drain" row measures the staged add instead of staying at zero.
+            engine.processPending();
             hopUs += std::chrono::duration<double, std::micro>(Clock::now() - start).count();
         }
         const auto counters = engine.stageCounters();
         const double divisor = static_cast<double>(counters.hopCalls);
         hopUs /= divisor;
-        const double stages[6] = {counters.pushNs, counters.extractNs, counters.forwardNs,
-                                  counters.multiplyNs, counters.inverseNs, counters.olaNs};
-        const char* names[6] = {"push (2 x hop)", "extract+pad (2)", "forwards (2)", "multiply",
-                                "inverse", "overlap-add"};
+        const double stages[7] = {counters.pushNs,  counters.extractNs, counters.forwardNs,
+                                  counters.multiplyNs, counters.inverseNs, counters.olaNs,
+                                  counters.drainNs};
+        const char* names[7] = {"push (2 x hop)", "extract (2, no pad)", "forwards (2)",
+                                "multiply", "inverse", "emit+stage (2)", "drain (staged add)"};
         double sum = 0.0;
         std::printf("%s: L=%d H=%d F=%d\n", config.what, config.length, config.hop,
                     engine.transformSize());
-        for (int s = 0; s < 6; ++s)
+        for (int s = 0; s < 7; ++s)
         {
             const double us = stages[s] / divisor * 1e-3;
             sum += us;

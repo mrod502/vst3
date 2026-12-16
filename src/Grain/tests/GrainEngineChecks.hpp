@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <random>
 #include <stdexcept>
@@ -165,6 +166,8 @@ inline int hopsFor(const Case& c)
 {
     return 2 * c.length / c.hop + 4;
 }
+
+constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
 
 /** Delta-probe geometry. n0 on the hop grid and at least one grain into the stream, with the whole
     response plus a hop of silence after it inside the buffer. */
@@ -503,6 +506,7 @@ inline void expectNoAllocationInProcessHop(const grain::TransformFactory& factor
         aPtr += c.hop;
         bPtr += c.hop;
     }
+    engine.processPending(); ///< staged work must allocate nothing either (M7 05, c6)
 
     long observed = -1;
     {
@@ -684,5 +688,101 @@ inline SideRun runSideRun(grain::TransformFactory& factory, int length, int hop,
     run.transformsLastHop = engine.transformsLastHop();
     run.transformsExecuted = engine.transformsExecuted();
     return run;
+}
+
+/* ---- M7 item 05: the spike-flattening deferral ---- */
+
+/** c5 through the scheduler, at a block smaller than H (interstitial callbacks exist to pay the
+    deferred add) and a block larger (they do not — the flush is what drains). staged == applied +
+    pending at every observation; a settled stream has no pending work; a reset mid-deferral
+    discards and counts rather than leaking. */
+inline void expectDeferralAccounting(const grain::TransformFactory& factory, const Case& c)
+{
+    const int total = 24 * c.hop;
+    const auto a = noise(static_cast<std::size_t>(total), 771U);
+    const auto b = noise(static_cast<std::size_t>(total), 772U);
+
+    for (const int hostBlock : {32, 512})
+    {
+        grain::GrainConvolutionEngine engine(factory);
+        engine::SchedulerConfig schedulerConfig;
+        schedulerConfig.engine = configFor(c.length, c.hop, c.hop);
+        schedulerConfig.channels = 1;
+        schedulerConfig.sidechainChannels = 1;
+        schedulerConfig.maxHostBlock = std::max(hostBlock, c.hop);
+        schedulerConfig.map = engine::ChannelMap::resolve(1, 1, 1).map;
+
+        engine::HopScheduler scheduler(engine);
+        scheduler.prepare(schedulerConfig);
+
+        std::vector<float> out(static_cast<std::size_t>(total), 0.0f);
+        for (int position = 0; position < total; position += hostBlock)
+        {
+            const float* aIn = a.data() + position;
+            const float* bIn = b.data() + position;
+            float* outPtr = out.data() + position;
+            scheduler.process(&aIn, &bIn, &outPtr, 1, hostBlock);
+            INFO("hostBlock=" << hostBlock << " position=" << position);
+            CHECK(engine.deferredStaged()
+                  == engine.deferredApplied() + static_cast<std::uint64_t>(engine.deferredPending()));
+        }
+
+        engine.processPending(); ///< the step a following callback would have paid
+        INFO("hostBlock=" << hostBlock);
+        CHECK(engine.deferredPending() == 0);
+        CHECK(engine.deferredStaged() == engine.deferredApplied());
+        CHECK(engine.deferredStaged() > 0);
+
+        // A reset between staging and draining must drop the staged grain and count it.
+        const float* aIn = a.data();
+        const float* bIn = b.data();
+        float* outPtr = out.data();
+        scheduler.process(&aIn, &bIn, &outPtr, 1, hostBlock);
+        engine.reset();
+        CHECK(engine.deferredPending() == 0);
+        CHECK(engine.deferredStaged() == engine.deferredApplied() + engine.deferredDiscarded());
+    }
+}
+
+/** The layout-silent route stages nothing: emitOnly, exact zeros, counters at zero. */
+inline void expectSilentLayoutStagesNothing(const grain::TransformFactory& factory, const Case& c)
+{
+    grain::GrainConvolutionEngine engine(factory);
+    auto config = configFor(c.length, c.hop, 0);
+    config.sidechainPresent = false;
+    engine.prepare(config);
+
+    const int hops = 2 * c.length / c.hop + 2;
+    const auto block = noise(static_cast<std::size_t>(c.hop), 4141U);
+    std::vector<float> zeros(static_cast<std::size_t>(c.hop), 0.0f);
+    std::vector<float> out(static_cast<std::size_t>(c.hop), kNaN);
+    const float* ptrs[1] = {block.data()};
+    const float* silent[1] = {zeros.data()};
+    float* outPtrs[1] = {out.data()};
+    for (int k = 0; k < hops; ++k)
+    {
+        engine.processHop(ptrs, silent, outPtrs, 1);
+        for (float sample : out)
+            CHECK(sample == 0.0f);
+    }
+    engine.processPending();
+    CHECK(engine.deferredStaged() == 0U);
+    CHECK(engine.deferredApplied() == 0U);
+    CHECK(engine.deferredPending() == 0);
+}
+
+/** c8: the look-ahead seam exists and is dark — 0 prepares, anything else throws, and a rejected
+    prepare leaves the engine usable. */
+inline void expectLookAheadRejected(const grain::TransformFactory& factory)
+{
+    for (const int hops : {-2, -1, 1, 4})
+    {
+        grain::GrainConvolutionEngine engine(factory);
+        auto config = configFor(512, 128, 0);
+        config.lookAheadHops = hops;
+        INFO("lookAheadHops=" << hops);
+        CHECK_THROWS_AS(engine.prepare(config), std::invalid_argument);
+        CHECK_NOTHROW(engine.prepare(configFor(512, 128, 0))); ///< still usable after rejecting
+    }
 }
 }

@@ -75,7 +75,8 @@ public:
             fft.forward(grainB.data(), binsB.data());
             fft::multiplyHalfSpectrum(binsA.data(), binsB.data(), product.data(), sizeFValue);
             fft.inverse(product.data(), impulse.data());
-            ola.emitAndAdd(impulse.data(), scale, outPtr);
+            ola.flushPending(); ///< same deadline backstop the engine runs (M7 05)
+            ola.emitAndStage(impulse.data(), scale, outPtr);
             aPtr += hop;
             bPtr += hop;
             outPtr += hop;
@@ -208,6 +209,22 @@ TEST_CASE("processHop allocates nothing", "[grain-engine]")
 TEST_CASE("Host callback size never reaches the DSP, through the scheduler", "[grain-engine]")
 {
     graincheck::expectBlockSizeInvariance(factory, Case{512, 128});
+}
+
+TEST_CASE("Deferral counters balance through the scheduler, and reset discards mid-deferral",
+          "[grain-engine]")
+{
+    graincheck::expectDeferralAccounting(factory, Case{512, 128});
+}
+
+TEST_CASE("The silent layout emits without staging and its counters stay at zero", "[grain-engine]")
+{
+    graincheck::expectSilentLayoutStagesNothing(factory, Case{512, 128});
+}
+
+TEST_CASE("prepare rejects look-ahead: the D-043 seam ships dark", "[grain-engine]")
+{
+    graincheck::expectLookAheadRejected(factory);
 }
 
 TEST_CASE("The hand-built pipeline is bit-identical to the engine on the shared window",

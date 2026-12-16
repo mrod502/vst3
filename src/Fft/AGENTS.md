@@ -20,6 +20,11 @@ virtual void inverse(const float* bins, float* out) const noexcept = 0;  // F + 
 
 Buffers are caller-owned and never aliased to each other.
 
+**Inputs are read-only** — an implementation must not write the buffer it transforms. `src/Grain`
+zeroes the analysis padding of its grain buffers once per `prepare` and the per-hop re-zeroing was
+removed (M7 05), so a backend that scribbles its input corrupts the next grain; `Dft` and `JuceFft`
+carry input-integrity legs that hold them to it.
+
 **Layout** — half-spectrum, real and imaginary interleaved, bins `0 … F/2` inclusive, so `F + 2`
 floats: `bins[2k]` is Re of bin k, `bins[2k+1]` is Im. `bins[1]` (DC imaginary) and `bins[F+1]`
 (Nyquist imaginary) are written zero and **never read**: a caller may leave them unwritten and no

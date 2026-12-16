@@ -423,3 +423,25 @@ TEST_CASE("JuceFft's identity line agrees with what the process has loaded", "[j
     }
 }
 #endif
+
+TEST_CASE("JuceFft forward and inverse never write their input buffers", "[jucefft]")
+{
+    // The other half of the M7 05 padding invariant: whichever engine the platform installs —
+    // vDSP, FFTW, or the fallback — must read the grain buffer without dirtying the padding
+    // prepare zeroed once. This binary runs it against the engine that answers on this host.
+    for (const int size : {64, 4096})
+    {
+        const fft::JuceFft juce(size);
+        auto in = makeInput(size, 424001U + static_cast<unsigned>(size));
+        const auto inCopy = in;
+        std::vector<float> bins(static_cast<std::size_t>(size) + 2, 0.0f);
+
+        juce.forward(in.data(), bins.data());
+        CHECK(in == inCopy);
+
+        const auto binsCopy = bins;
+        std::vector<float> out(static_cast<std::size_t>(size), 0.0f);
+        juce.inverse(bins.data(), out.data());
+        CHECK(bins == binsCopy);
+    }
+}

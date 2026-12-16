@@ -118,6 +118,10 @@ public:
     void processHop(const float* const* a, const float* const* b, float* const* out,
                     int numChannels) override;
 
+    /** Forwards the deferral step to the inner engine untouched, as with reset and the latency
+        figures: the law has nothing staged of its own (M7 05). */
+    void processPending() noexcept override;
+
     /** @param dialPosition p in [-1, 0] — the law position the shell derives from the dial: -1 is dry
         A, 0 is pure convolution. Positive `p` is legal to the law and unreachable from the product. */
     void setBlendTarget(float dialPosition) noexcept;

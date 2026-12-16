@@ -106,6 +106,7 @@ group of lines; a row without them is an open row wearing an answer's clothes.
 | **P6** | Save a session with a consolidated layout, quit, reload. **First settle M9 row 7 — this is the first save, and the truncated four-char code becomes a permanent ID the moment it succeeds** | `prepares=`/`skipped=` after load, and whether a stop/start kept the tail | D-022 B's real-world premise — a host that re-applies layouts on load and *was* skipped is the answer §5.19 can only simulate |
 | **P7** | Read the latency the host displays; move the hop dial | the displayed compensation vs `R=`, and whether it follows | AGENTS §7's latency honesty at the host seam. Facts for the parked `R := W` question, no decision |
 | **P8** | Feed L/R **antiphase** into an N-wide send on a mono main, blend to wet | does the wet path go quiet? host + version + date | confirms the delivered width audibly (D-018's fold sums to zero). The *judgement* about whether the fold sounds right is M9 row 2's — this row only says it happened on a named host |
+| **P9** | Wet preset at the shipped default (grain 8192, hop 128); watch the host's CPU/graph while it runs at each block period it offers, 64 through 512 | the graph shape — steady or pulsing — at each period, plus any xrun/clip log | M7 `05` §5(e) outside the console: whether the host runs block < hop (idle callbacks exist for the staged add to land in) or block ≥ hop (the structural zero item `05` measures on the host — the item's row is the console half of this) |
 
 A probe may legitimately close with **"this host cannot do that"** — say what it offered instead (P3 in
 particular: "send is fixed mono, greyed out" is a useful answer, and D-021's revisit note says a negative changes
@@ -123,6 +124,26 @@ code *is* the plugin's unique ID, so the first project a host saves while refere
 orphan every saved instance of the old one, and on macOS the bundle identifier is what the scan cache keys on.
 Working the checklist top to bottom therefore spends that deadline on P6 — silently, and on every host after the
 first. It is a one-sitting decision for the user, free before the first save and expensive after it.
+
+## 3.1 Reference-machine rows — `R`, no DAW required
+
+These need a machine, not a host: cost figures on the shape a release binary actually takes. They ride here
+because `D-041`'s open obligation and `docs/cpu-budget.md` §6 have never had a non-container run, and because
+M7 `05`'s verdict is engine-shaped: on the dev host the flattening wins at the top corner on both engines but
+at the shipped default only on FFTW — the release shape is the fallback (`F-034`), so one 4-core board's
+fallback pair (`05` §10) is all the shipping-shape evidence there is.
+
+| # | Do this | Record | Feeds |
+|---|---|---|---|
+| **R1** | macOS reference machine, Release checkout: `cmake --build "${BUILD_ROOT:-build}/release" --target CpuBaseline -j4`, then `"$R/tools/CpuBaseline"` (quick sweep, `D-041` verdicts) and `"$R/tools/CpuBaseline" row N` for **25** (default mono, block 64), **28** (default stereo, block 64), **40** (corner, block 64 — the win row), **41** (corner, block 512 — the +2.7 % cost row) | the first lines verbatim (host, build, engine) and each row's printed `L= H= (ch) block=` header before quoting — `row N` takes quick-arm indices and the header is the control against a miscounted `N` | **`D-041`'s open row.** A clean macOS machine carries no FFTW the plugin can map, so the engine line reads `JUCE fallback` — that *is* the release shape (`F-034`); compare against `05` §10's **fallback pair**, not the FFTW one. If the Mac's default rows show a peak win the Pi's did not, the fallback verdict was board-specific and `05` §10's engine-dependence note gains a second data point |
+| **R2** | Instruments against the running host at the shipped default, 60 s (command in `docs/cpu-budget.md` §6) | the profile's shape: whether the staged add appears as its own interstitial bump (~10–50 µs at the default) between hop callbacks rather than inside them | `05`'s flattening seen by a profiler, and §6's standing profile obligation |
+| **R3** | `PrepareFootprint` on macOS — optional | the figures at the shipped default and the top corner | the staging ring's release-shape footprint; the delta itself (+128 KB stereo default, +1 MB corner, `05` §11) is carried by the container run |
+
+| Row | Status | Machine / OS / date | Figures |
+|---|---|---|---|
+| R1 | OPEN | — | — |
+| R2 | OPEN | — | — |
+| R3 | OPEN | — | — |
 
 ## 4. Per-host template
 
@@ -163,6 +184,7 @@ a host-only criterion does not close from a container.
 | H6 | P6 | OPEN | — | — |
 | H7 | P7 | OPEN | — | — |
 | H8 | P8 | OPEN | — | — |
+| H9 | P9 | OPEN | — | — |
 
 What the console half *has* settled, so a host run does not have to re-derive it:
 

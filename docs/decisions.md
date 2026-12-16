@@ -9,7 +9,7 @@ below names that history, not a live entry.
 | Id | What stands | Action owed | Reopen / trigger |
 |---|---|---|---|
 | D-006 licence leg | FFTW (GPLv2+) links into every non-Apple build | Choose the release route **before first distribution** | First distribution |
-| D-043 | Spike flattening is a switch; the look-ahead side ships dark | M7 `05` builds the backend; a later milestone builds the selector | `05`; the selector milestone |
+| D-043 | Spike flattening is a switch; the look-ahead side ships dark | M7 `05` landed the backend (dark side = the `lookAheadHops` seam, not a pipeline); a later milestone builds the selector | container hand-over (`vstplug_VST3`, §5.31, `PrepareFootprint`); the selector milestone |
 | D-020 | Normalisation ships per channel; no linked mode | The inter-channel gain-delta figure, then a listen | The figure or the user's listen |
 | D-050 | No vendored FFT backend; `02` stands as an option | None while macOS is the primary target | Windows / FFTW-less Linux coverage prioritised |
 | D-045 M8 leg | Symmetric mode-2 variant struck, parked in M8 | M8 decides | M8 takes it, or a per-channel IR is asked for |
@@ -34,8 +34,16 @@ case is 0 ms: the movable stages (overlap-add + padding — 4.6 % of the boundar
 latency figure changes. `05`'s criteria are measured on the 0-latency default; its OfflineRender legs may
 exercise the dark look-ahead path only. It adds no parameter, no UI, no `R` change.
 
-**Pending:** `05` itself, then a future milestone exposing a `look-ahead` selector — with its own parameter, UI
-and decision entry. Until that entry exists, nothing may expose or enable look-ahead.
+`05`'s rulings as implemented: the dark side is one prepare-time seam — `EngineConfig::lookAheadHops`, rejected
+non-zero at prepare — and no look-ahead pipeline code exists; one staging ring per channel, grain *k* fully
+applied before grain *k+1*, the add drained by the scheduler's per-callback `processPending` step. The dev-host
+figures (`05` §10, FFTW): peak relief only where idle callbacks exist — shipped-default hop p99 −0.9…−4.9 % with
+mean flat, top corner −9.5 % p99 / −4.0 % mean — while `hostBlock` ≥ `H` pays +1…+3 % (the staging pass has no
+idle home), and the JUCE fallback shape shows no default win at all. Byte-identical outputs, no `D-041` flip.
+
+**Pending:** the container hand-over `05` §11 lists (`vstplug_VST3` link, `OfflineRender` §5.31 unspent,
+`PrepareFootprint` restatement), then a future milestone exposing a `look-ahead` selector — with its own
+parameter, UI and decision entry. Until that entry exists, nothing may expose or enable look-ahead.
 
 ## D-020 — Normalisation stays per-channel; linking sits behind a measurement
 
@@ -90,8 +98,9 @@ Rows named as owed by landed entries, each with an answer path outside this repo
 | Row | Owed by | What closes it |
 |---|---|---|
 | Every row of `docs/host-layout-matrix.md` | D-023 | The layout-report line verbatim from a real host — no host has loaded the plugin; a container answer does not count |
-| The reference-machine CPU rows of M7 §7 c1 | D-041 | User-run rows on the reference machines. A container run is a screening gate only: every container figure is an FFTW figure while a release-shaped binary finds the fallback (F-034) |
+| The reference-machine CPU rows of M7 §7 c1 | D-041 | User-run rows on the reference machines — written up as R1–R3 in `docs/host-layout-matrix.md` §3.1. A container run is a screening gate only: every container figure is an FFTW figure while a release-shaped binary finds the fallback (F-034) |
 | Reference-host confirmation of the per-channel cost curve; host-matrix row P5 (surround-bus naming); the wide-bus footprint row | F-043, D-021 B, D-022 C | Reference runs; the wide-bus legs only once a wider main bus is on the table — `kMaxMainBusChannels` stays 2 |
 | The `R = 0` latency representation | F-006 | A D-004 policy call between pre-filling `max(R, H−1)` and letting the drain assert tolerate a short first callback; `HopScheduler` cannot drive `R = 0` at `hostBlock < H` today |
 | Allocation-shim audit | F-019 | The repo's other six `operator new` shims checked against the `-O3` trap: an untouched `new`/`delete` pair is optimised away and the counter reads zero; control allocations must be sized at runtime |
+| The `vstplug_VST3` link, `OfflineRender` §5.31 (unspent — the file has no §5.30/§5.31 sections yet) and the `PrepareFootprint` restatement (staging-ring delta) | D-043 | Container run, as `04` handed over: the dev host carries no ALSA headers, so the shell/UI binaries and plugin targets are `*_NOT_BUILT` there; `05`'s `c3`/`D-041` verdicts themselves are decided on the dev host (`05` §10, both engine shapes) |
 | The `JuceFft.cpp:31` power-of-two guard | F-008 | Convert it to `jassert` — it sits in a JUCE-including TU, so `NDEBUG` compiles it out at `Release` |

@@ -26,3 +26,22 @@ full:
 	cmake -G Ninja -S . -B $(BUILD) -DCMAKE_BUILD_TYPE=$(BUILD_TYPE)
 	cmake --build $(BUILD) -j $(JOBS)
 	ctest --test-dir $(BUILD) --output-on-failure
+
+# The two run sets of AGENTS §9 — case names filter, never target names, and the `:` is the
+# marker at the end of a long prefix. No `build` prerequisite on purpose: an ALSA-less host
+# cannot build everything, and its workflow (§11) builds narrow targets, then runs these.
+.PHONY: test
+test:
+	ctest --test-dir $(BUILD) -E "OfflineRender|long:" --output-on-failure
+
+.PHONY: test-long
+test-long:
+	ctest --test-dir $(BUILD) -R "OfflineRender|long:" --output-on-failure
+
+# The cost benchmark (tools/AGENTS.md), not in CTest; bare runs the quick sweep with `D-041`
+# verdicts, ARGS picks a mode: `make bench ARGS="row 25"`, "stages", "spectra".
+ARGS ?=
+.PHONY: bench
+bench:
+	cmake --build $(BUILD) --target CpuBaseline -j $(JOBS)
+	$(BUILD)/tools/CpuBaseline $(ARGS)

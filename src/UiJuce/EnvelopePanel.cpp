@@ -3,11 +3,26 @@
 #include "Theme.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace ui
 {
 namespace
 {
+[[nodiscard]] Rect rectOf (const juce::Rectangle<int>& rect) noexcept
+{
+    return { rect.getX(), rect.getY(), rect.getWidth(), rect.getHeight() };
+}
+
+/** The pad width of one word: its measured advance, rounded up — never a slot, never an estimate; the
+    measurement is 01's cached one and the pad must match the glyphs actually drawn. */
+[[nodiscard]] int padWidth (Theme& theme, const juce::String& words, float rampScale)
+{
+    if (words.isEmpty())
+        return 0;
+
+    return static_cast<int> (std::ceil (theme.measureText (words, TypeRole::figure, rampScale).extent.advancePx));
+}
 /** One bus's linear history onto the panel's columns and then onto the dBFS axis.
 
     The hold happens in the linear domain, where the largest reading is the loudest moment in the column —
@@ -49,6 +64,7 @@ void EnvelopePanel::setAxisDbRange (double floorDb, double ceilingDb)
         ceilingLabel.setText (top, juce::dontSendNotification);
     if (floorLabel.getText() != bottom)
         floorLabel.setText (bottom, juce::dontSendNotification);
+    updatePads();
 
     /* The held history is re-plotted rather than left where it was: the scale moved, and a trace drawn
        against the old axis under labels naming the new one is two claims about the same signal. */
@@ -75,6 +91,8 @@ void EnvelopePanel::setChannelCount (int channels)
        drew, because an unlabelled trace of channel 0 out of eight reads as a trace of everything. */
     if (readout.getText() != "idle" && channels <= 1)
         readout.setText ({}, juce::dontSendNotification);
+
+    updatePads();
 }
 
 void EnvelopePanel::setEnvelopes (const float* mainA, const float* sideB, const float* convolved,
@@ -86,6 +104,7 @@ void EnvelopePanel::setEnvelopes (const float* mainA, const float* sideB, const 
     {
         if (readout.getText() != "idle")
             readout.setText ("idle", juce::dontSendNotification);
+        updatePads();
         return;
     }
 
@@ -107,6 +126,7 @@ void EnvelopePanel::setEnvelopes (const float* mainA, const float* sideB, const 
         if (readout.getText() != words)
             readout.setText (words, juce::dontSendNotification);
     }
+    updatePads();
     repaint();
 }
 
@@ -141,6 +161,27 @@ void EnvelopePanel::refresh()
     ++rebuilds;
 }
 
+void EnvelopePanel::updatePads()
+{
+    auto* theme = dynamic_cast<Theme*> (&getLookAndFeel());
+
+    if (theme == nullptr)
+    {
+        pads = {};
+        return;
+    }
+
+    const double k = kitScaleFor (*this);
+    const float rampScale = Theme::fontScaleFor (k);
+    const InkLabelSlots slots { rectOf (ceilingLabel.getBounds()), rectOf (floorLabel.getBounds()),
+                                rectOf (readout.getBounds()) };
+    const InkLabelWidths widths { padWidth (*theme, ceilingLabel.getText(), rampScale),
+                                  padWidth (*theme, floorLabel.getText(), rampScale),
+                                  padWidth (*theme, readout.getText(), rampScale) };
+
+    pads = inkLabelBands (slots, widths, k, rectOf (contentArea()));
+}
+
 int EnvelopePanel::gateRuleY() const
 {
     const auto bounds = contentArea();
@@ -164,6 +205,7 @@ void EnvelopePanel::resized()
     floorLabel.setBounds (area.x, area.bottom() - line, labelColumn, line);
     readout.setBounds (area.x + area.w / 2, area.y, std::max (0, area.w - area.w / 2), line);
 
+    updatePads();
     refresh();
 }
 
@@ -185,5 +227,14 @@ void EnvelopePanel::paint (juce::Graphics& g)
 
     g.setColour (toColour (kTrace));
     g.fillPath (traceConv);
+
+    /* The pads sit between the traces and the words: the field's own ink, so a trace stops behind a word
+       instead of crossing it. Children paint after this pass, so the word is always the pixel on top —
+       M11 item 03 §0 A arm (c), sized by `inkLabelBands` from the measured strings. */
+    g.setColour (toColour (kInk));
+
+    for (const Rect& pad : pads)
+        if (pad.w > 0)
+            g.fillRect (pad.x, pad.y, pad.w, pad.h);
 }
 }

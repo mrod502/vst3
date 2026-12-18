@@ -7075,6 +7075,79 @@ bool aSteadyTraceTickCostsNothing(MatrixReport &report)
     return true;
 }
 
+/** M11 `03` c1 — no trace tint inside a word's pad, in both panels, off the painted sheet.
+
+    The feed is the probe's: −3.1 dBFS on A and −85 dBFS on B cross the envelope panel's top and bottom
+    word rows, and ±35 on the ±36 axis cross the response panel's. The pads are the panels' own answer; a
+    word's per-pixel blend set (ink, ground, ink↔ground) is `UiProbe`'s leg, read at the same figures. */
+bool theWordsAreNotCrossed(MatrixReport &report)
+{
+    ShellRig rig{harness::kStereoWithB, kDefault};
+    ui::EnvelopePanel &envelope = rig.shell->envelopeDisplay();
+    ui::ResponsePanel &response = rig.shell->responseDisplay();
+
+    constexpr std::size_t count = 200;
+    std::array<float, count> loud;
+    std::array<float, count> floorRide;
+    std::array<float, count> midField;
+    std::array<float, count> low;
+    std::array<float, count> high;
+    loud.fill(0.7f);
+    floorRide.fill(0.0000562f);
+    midField.fill(0.056f);
+    low.fill(-35.0f);
+    high.fill(35.0f);
+
+    envelope.setChannelCount(2);
+    envelope.setEnvelopes(loud.data(), floorRide.data(), midField.data(), count, 0.01, true);
+    response.setCorrections(low.data(), high.data(), count, 0.01, true);
+
+    const juce::Image sheet = paintShell(*rig.editor);
+
+    auto panelLeg = [&sheet, &report](const char *name, const juce::Component *panel,
+                                      const std::array<ui::Rect, 3> &pads)
+    {
+        if (panel == nullptr)
+            return report.line(false, name, "M11 03 c1 the panel exists", "no child with that name");
+
+        const juce::Point<int> at = panel->getPosition();
+        const ui::Rect content = uiRectOf(dynamic_cast<const ui::Panel &>(*panel).contentArea());
+        const juce::Rectangle<int> field{content.x + at.getX(), content.y + at.getY(), content.w, content.h};
+
+        int traceInside{};
+        int empty{};
+        int outside{};
+
+        for (const ui::Rect &padRect : pads)
+        {
+            const juce::Rectangle<int> pad{padRect.x + at.getX(), padRect.y + at.getY(), padRect.w,
+                                           padRect.h};
+            traceInside += countToken(sheet, pad, ui::kTrack) + countToken(sheet, pad, ui::kFill)
+                           + countToken(sheet, pad, ui::kTrace);
+            empty += padRect.w <= 0;
+            outside += pad.getX() < field.getX() || pad.getY() < field.getY()
+                       || pad.getRight() > field.getRight() || pad.getBottom() > field.getBottom();
+        }
+
+        report.line(traceInside == 0, name, "M11 03 c1 no trace tint inside any word pad",
+                    juce::String::formatted("%d trace-tinted pixels inside the three pads", traceInside));
+        report.line(empty == 0, name, "M11 03 c1 the pad set is non-empty for every word",
+                    juce::String::formatted("%d empty pads", empty));
+        report.line(outside == 0, name, "M11 03 c1 every pad lies inside the content rect",
+                    juce::String::formatted("%d pads leave it", outside));
+        report.line(countToken(sheet, field, ui::kTrack) > 0 && countToken(sheet, field, ui::kFill) > 0,
+                    name, "M11 03 c1 the crossing bands are drawn, so the zero above is a shielded crossing",
+                    juce::String::formatted("%d track, %d fill pixels in the field",
+                                            countToken(sheet, field, ui::kTrack),
+                                            countToken(sheet, field, ui::kFill)));
+        return true;
+    };
+
+    panelLeg("boxes 11-12", childNamed(*rig.editor, "envelopePanel"), envelope.labelPads());
+    panelLeg("boxes 7-8", childNamed(*rig.editor, "responsePanel"), response.labelPads());
+    return true;
+}
+
 /** Arm 11 — the sink is parked before the ring it points at is freed, and a later prepare republishes.
     The dangling half of this is ASan's; what a console run can decide is that the seam is closed and that
     closing it is not the same as losing the route. */
@@ -7123,8 +7196,10 @@ bool checkDisplayPanels()
                  "       coincident traces and two fed differently as a separation recorded rather than\n"
                  "       judged; a transport that published nothing saying `idle` and holding; a steady\n"
                  "       tick costing no drain, no rebuild and no repaint; the three components in the\n"
-                 "       boxes `03` left empty; and a releaseResources that parks the publication before it\n"
-                 "       frees what it points at. Criteria 6 and 10 — the tints and the one rule — are the\n"
+                 "       boxes `03` left empty; the words no trace crosses (M11 `03`: ink pads drawn between\n"
+                 "       the traces and the words, their blend legality decided by `UiProbe` at the same\n"
+                 "       figures); and a releaseResources that parks the publication before it frees what it\n"
+                 "       points at. Criteria 6 and 10 — the tints and the one rule — are the\n"
                  "       probe's, read off pixels; criterion 2's hop is the Container and Engine binaries\n"
                  "       under the counting hook; criteria 11 and 12 are the diff and the build.\n";
 
@@ -7136,6 +7211,7 @@ bool checkDisplayPanels()
     passed = oneChannelIsTwoCoincidentTraces(report) && passed;
     passed = aTransportThatPublishedNothingSaysIdle(report) && passed;
     passed = aSteadyTraceTickCostsNothing(report) && passed;
+    passed = theWordsAreNotCrossed(report) && passed;
     passed = releaseResourcesParksThePublication(report) && passed;
 
     std::cout << "       " << report.decided << " lines decided, " << report.failed << " FAIL\n";

@@ -29,6 +29,7 @@
 #include <Bar.hpp>
 #include <ChoiceBar.hpp>
 #include <Panel.hpp>
+#include <PanelGeometry.hpp>
 #include <PieDial.hpp>
 #include <Text.hpp>
 #include <Theme.hpp>
@@ -193,6 +194,30 @@ public:
     juce::String text;
     ui::TypeRole role;
     juce::Justification layout;
+};
+
+/** The ink field with the pad drawing done by hand: the field's fill plus three `fillRect`s of its own
+    ink, the same calls `EnvelopePanel::paint` and `ResponsePanel::paint` make between traces and words. */
+class InkFieldWithPads final : public juce::Component
+{
+public:
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (ui::toColour (ui::kInk));
+        g.setColour (ui::toColour (ui::kInk));
+
+        for (const auto& rect : pads)
+            g.fillRect (rect);
+    }
+
+    std::array<juce::Rectangle<int>, 3> pads { { {20, 10, 50, 32}, {20, 170, 60, 32}, {120, 10, 80, 32} } };
+};
+
+/** The same field with no pads at all. */
+class InkFieldOnly final : public juce::Component
+{
+public:
+    void paint (juce::Graphics& g) override { g.fillAll (ui::toColour (ui::kInk)); }
 };
 
 /** Bar's reference: two flat fills and two cap-aligned runs, which is all `Theme::drawLinearSlider` does. */
@@ -626,6 +651,55 @@ TEST_CASE ("ui: alloc: the kit's widgets cost the same as the JUCE widgets they 
 
     INFO ("ChoiceBar " << choiceCount << " vs ComboBox " << boxCount);
     CHECK (choiceCount == boxCount);
+}
+
+TEST_CASE ("ui: alloc: the ink label pads cost the paint nothing")
+{
+    /* M11 item 03 c7, part A: the light-half arithmetic a pad is made of — `inkLabelBands` over the
+       three slots, the margin figure, and the empty-word guard — across kRenders calls, at the scale the
+       sheet uses. A hard zero, like the other paint-time arithmetic in this file. The paint side is three
+       flat `fillRect`s of the field's own ink, which the panel-vs-fill reference case already prices: a
+       flat fill is the baseline, and the fed-panel figure below is recorded, not asserted — pads included,
+       it is the same cost the panel paid before them, because the ring adds fills and no computation. */
+    int sink{};
+
+    const long padCalls = allocationsOverCalls ([&sink]
+                                                {
+                                                    const ui::InkLabelSlots slots { {10, 20, 50, 12},
+                                                                                    {10, 80, 50, 12},
+                                                                                    {100, 20, 90, 12} };
+                                                    const ui::InkLabelWidths widths {30, 30, 60};
+                                                    const auto bands = ui::inkLabelBands (slots, widths,
+                                                                                          kWindowScale,
+                                                                                          {0, 0, 200, 120});
+                                                    sink += bands[0].w + bands[1].w + bands[2].w
+                                                            + ui::inkLabelPadAt (kWindowScale);
+
+                                                    /* The unspoken slot: the guard path, also free. */
+                                                    sink += ui::inkLabelPad ({10, 20, 50, 12}, 0, kWindowScale,
+                                                                             ui::InkLabelEdge::top, {0, 0, 200, 120})
+                                                                .w;
+                                                },
+                                                kRenders);
+
+    INFO ("pad arithmetic over " << kRenders << " calls: " << padCalls << " allocations (sink " << sink << ")");
+    CHECK (padCalls == 0);
+
+    /* Part B: the paint side, differential like the rest of the file — the ink field with the pad drawing
+       done by hand against the same field without it. The kit's pads add no calls beyond these three
+       `fillRect`s, so their difference is the whole cost of the feature at paint time, and it is zero. */
+    InkFieldWithPads padded;
+    padded.setBounds ({0, 0, 320, 240});
+
+    InkFieldOnly field;
+    field.setBounds ({0, 0, 320, 240});
+
+    const long withPads = allocationsOverPaints (padded, kRenders);
+    const long withoutPads = allocationsOverPaints (field, kRenders);
+
+    INFO ("ink field with three hand-painted pads: " << withPads << " allocations over " << kRenders
+                                                     << " paints; the bare field: " << withoutPads);
+    CHECK (withPads == withoutPads);
 }
 
 TEST_CASE ("ui: alloc: the figures, for the record")

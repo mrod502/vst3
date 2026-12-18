@@ -124,7 +124,10 @@ threshold it will mostly not clear; `04`'s ceiling is 1 of 6 transforms ≈ 15 %
 
 Shipped default (8192, 128), stereo main; medians of 7 interleaved 200-hop batches (`CpuBaseline spectra`),
 dev host Pi (aarch64, gcc 12.2, `-O3`, FFTW via a user-local unversioned soname), run alone. `(2, 0, 2)` is
-the layout-silent sidechain whose hop runs only emit-and-add. Screening-container legs outstanding (§6).
+the layout-silent sidechain whose hop runs only emit-and-add. Screening-container leg added 2026-12-16
+(`CpuBaseline spectra`, FFTW probed, alone): shared 419.5 against distinct 491.9 µs/hop = **−14.7 %**, silent
+0.4 µs/hop, counters 5/6/0 — the shape reproduces; the *before* column stays dev-host only, and the
+reference-machine legs stay outstanding (§6).
 
 | B side | transforms/hop before → after | hop µs before → after |
 |---|---|---|

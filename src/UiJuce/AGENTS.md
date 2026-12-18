@@ -15,6 +15,11 @@ colour and em figure comes from `src/Ui` — **no widget computes geometry or na
 | `ResponsePanel` | boxes 7–8: the level stage's applied correction, min and max across the processed channels, on a `±gainRangeDb` axis with one unity rule |
 | `EnvelopePanel` | boxes 11–12: the three buses the level stage follows (`track` / `fill` / `trace`), on a dBFS axis handed in, with one rule at the gate's live value |
 
+Both ink panels paint in one order: field, rule, ribbons, then the three **ink label pads** —
+`ui::inkLabelBands` computed on layout and on every word change, never in `paint()` — and the children
+paint the words last, so a trace stops behind a word instead of crossing it (M11 `03`). `labelPads()` is
+the pixel legs' read path.
+
 ## Rules the skin keeps
 
 - **Colour:** `Theme::toColour(token)` is the only conversion from `src/Ui`'s five tokens. No

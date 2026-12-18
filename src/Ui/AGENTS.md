@@ -75,6 +75,8 @@ Both display panels draw from these, and every figure a leg checks is here rathe
 | `HoldPolicy`, `decimateToColumns` | readings → columns, **peak-hold or valley-hold, never an average**. Oldest first with the newest pinned to the last column; columns before the returned index are untouched so the caller draws nothing there, and a column that falls between two readings steps to the earlier one rather than gapping |
 | `Spread`, `spreadOf` | the min and max of one hop's per-channel figures. One channel gives two equal figures, which is what mono actually looks like |
 | `kInkFieldRuleToken` | the one rule inside an ink field is `ground`, not ink: inside an ink field the tints are the ink, and ink on ink is invisible |
+| `kInkLabelPadMm` (half a gutter), `inkLabelPadAt(k)` | the clearance a word inside an ink field keeps from the traces — half the sheet's gutter, so the pad hugs its word instead of eating the field |
+| `InkLabelEdge`, `inkLabelPad`, `InkLabelSlots`, `InkLabelWidths`, `inkLabelBands` | one word's exclusion ring — its measured width right-aligned in the slot, grown by the margin, clamped to the field — and the three-slot set the panels paint and the pixel legs re-read. The pad is **ink**: the words are `ground` on the field and a ground pad would erase the word it protects (M11 `03` §0 A) |
 
 **No arithmetic in `paint()`.** A panel maps values into paths in its own `refresh()` — on a data change and
 on a resize — and `paint()` fills what is already built. A resize re-decimates from the held history rather

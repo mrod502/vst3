@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <set>
@@ -1195,6 +1196,181 @@ TEST_CASE ("ui: probe: the ink field carries one rule and nothing the palette ha
         REQUIRE (rows.size() == 1);
         CHECK (rows.front() == response.unityRuleY() + bounds.getY());
         CHECK (found.count (ui::kTrace) == 0);
+    }
+}
+
+/* `03` c1/c2: the traces stop at the words, and the rects that guarantee it are the light half's answer for
+   the words actually painted. The feed crosses every word row: on a −90…0 dBFS axis the loud/quiet/middle
+   triple lays the A ribbon (−3.1 dBFS) through the top row — the ceiling label and the readout — and the B
+   ribbon (−85 dBFS) through the floor label; ±35 on the ±36 axis puts the response's maximum through its top
+   row and its minimum through the bottom one. Strip the pads and every leg below has trace pixels to find. */
+TEST_CASE ("ui: probe: no trace pixel lies inside an ink panel's word pad")
+{
+    Kit kit;
+
+    /* The full two-cell span, and a canvas grown to fit it: the file's 420 rows would clip the floor row
+       of a 472-row panel off-sheet, and the floor label is half of what this case is about. */
+    const ui::Rect cell = ui::Grid::reference().span (2, 2, 2);
+    const auto bounds = juce::Rectangle<int> { 8, 8, cell.w, cell.h };
+
+    auto canvas = [cell]
+    {
+        juce::Image image {juce::Image::ARGB, cell.w + 16, cell.h + 16, true};
+        juce::Graphics g {image};
+        g.fillAll (ui::toColour (ui::kGround));
+        return image;
+    };
+
+    constexpr std::size_t count = 200;
+    std::array<float, count> loud;
+    std::array<float, count> quiet;
+    std::array<float, count> middle;
+    /* −3.1 dBFS, −85 dBFS and −25 dBFS: the top row, the bottom row and the clear middle of the field. */
+    loud.fill (0.7f);
+    quiet.fill (0.0000562f);
+    middle.fill (0.056f);
+
+    auto local = [] (const juce::Rectangle<int>& r)
+    { return ui::Rect { r.getX(), r.getY(), r.getWidth(), r.getHeight() }; };
+
+    /* The expected pads, re-derived from the panel's own children (constructor order = slot order) and the
+       same measurements — so the drawn set and the light half's answer are two computations that must land
+       on the same rects, not one reading itself. */
+    auto expectedPads = [&] (const juce::Component& panel, const std::vector<const ui::Text*>& words)
+    {
+        const float ramp = ui::Theme::fontScaleFor (kWindowScale);
+        auto advance = [&] (const ui::Text* word)
+        { return static_cast<int> (std::ceil (kit.theme.measureText (word->getText(), ui::TypeRole::figure,
+                                                                     ramp).extent.advancePx)); };
+
+        return ui::inkLabelBands (ui::InkLabelSlots { local (words[0]->getBounds()),
+                                                      local (words[1]->getBounds()),
+                                                      local (words[2]->getBounds()) },
+                                  ui::InkLabelWidths { advance (words[0]), advance (words[1]),
+                                                       advance (words[2]) },
+                                  kWindowScale, local (dynamic_cast<const ui::Panel&> (panel).contentArea()));
+    };
+
+    auto wordsOf = [] (const juce::Component& panel)
+    {
+        std::vector<const ui::Text*> words;
+        for (auto* child : panel.getChildren())
+            if (const auto* asText = dynamic_cast<const ui::Text*> (child); asText != nullptr)
+                words.push_back (asText);
+        return words;
+    };
+
+    /* Every pixel of one pad is the ink, the word's own ground, or a blend of exactly those two; no trace
+       tint survives inside the ring at all. */
+    auto padIsClean = [&] (const juce::Image& image, const juce::Rectangle<int>& pad)
+    {
+        int tracePixels = 0;
+        int aliens = 0;
+
+        for (int y = pad.getY(); y < pad.getBottom(); ++y)
+            for (int x = pad.getX(); x < pad.getRight(); ++x)
+            {
+                tracePixels += argbOf (image, x, y) == ui::kTrack;
+                tracePixels += argbOf (image, x, y) == ui::kFill;
+                tracePixels += argbOf (image, x, y) == ui::kTrace;
+                aliens += betweenTokens (image, x, y, ui::kInk, ui::kGround) ? 0 : 1;
+            }
+
+        return std::pair { tracePixels, aliens };
+    };
+
+    SECTION ("boxes 11-12: A crosses the ceiling and readout rows, B the floor row, and none reaches a word")
+    {
+        ui::EnvelopePanel envelope;
+        envelope.setBounds (bounds);
+        envelope.setAxisDbRange (-90.0, 0.0);
+        envelope.setGateDb (-30.0);
+        envelope.setChannelCount (2);
+        envelope.setEnvelopes (loud.data(), quiet.data(), middle.data(), count, 0.01, true);
+
+        juce::Image image = canvas();
+        render (image, envelope);
+
+        const auto field = envelope.contentArea().translated (bounds.getX(), bounds.getY());
+        const std::array<ui::Rect, 3>& pads = envelope.labelPads();
+
+        CHECK (pads == expectedPads (envelope, wordsOf (envelope)));
+
+        /* The premise, read off the image rather than re-derived: on the pad's own rows the band exists
+           immediately left of the ring — so the zeros below count a shielded crossing, not an absent
+           trace. A is `track` and crosses the top row (both top pads); B is `fill` and the bottom one. */
+        CHECK (countOf (image, ui::kTrack, field) > 0);
+        CHECK (countOf (image, ui::kFill, field) > 0);
+
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto& here = pads[static_cast<std::size_t> (i)];
+            const juce::Rectangle<int> pad { here.x + bounds.getX(), here.y + bounds.getY(), here.w, here.h };
+            const auto crossing = i == 1 ? ui::kFill : ui::kTrack;
+
+            INFO ("pad " << i << " " << pad.toString());
+            CHECK (pad.getWidth() > 0);
+            CHECK (field.contains (pad));
+            /* The band on the pad's own rows, right up to the ring on whichever side the slot leaves —
+               the floor word fills its quarter, so its margin is on the right. */
+            CHECK (countOf (image, crossing, { field.getX(), pad.getY(), pad.getX() - field.getX(),
+                                               pad.getHeight() })
+                       + countOf (image, crossing,
+                                  { pad.getRight(), pad.getY(), field.getRight() - pad.getRight(),
+                                    pad.getHeight() })
+                   > 0);
+
+            const auto [tracePixels, aliens] = padIsClean (image, pad);
+            CHECK (tracePixels == 0);
+            CHECK (aliens == 0);
+        }
+    }
+
+    SECTION ("boxes 7-8: the maximum crosses the top row, the minimum the bottom, neither a word")
+    {
+        std::array<float, count> minimum;
+        std::array<float, count> maximum;
+        minimum.fill (-35.0f);
+        maximum.fill (35.0f);
+
+        ui::ResponsePanel response;
+        response.setBounds (bounds);
+        response.setCorrectionRange (36.0);
+        response.setCorrections (minimum.data(), maximum.data(), count, 0.01, true);
+
+        juce::Image image = canvas();
+        render (image, response);
+
+        const auto field = response.contentArea().translated (bounds.getX(), bounds.getY());
+        const std::array<ui::Rect, 3>& pads = response.labelPads();
+
+        CHECK (pads == expectedPads (response, wordsOf (response)));
+
+        /* The same premise read off the image: the maximum (fill) crosses the top row and the minimum
+           (track) the bottom one, on the pad's own rows, right up to the ring. */
+        CHECK (countOf (image, ui::kFill, field) > 0);
+        CHECK (countOf (image, ui::kTrack, field) > 0);
+
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto& here = pads[static_cast<std::size_t> (i)];
+            const juce::Rectangle<int> pad { here.x + bounds.getX(), here.y + bounds.getY(), here.w, here.h };
+            const auto crossing = i == 1 ? ui::kTrack : ui::kFill;
+
+            INFO ("pad " << i << " " << pad.toString());
+            CHECK (pad.getWidth() > 0);
+            CHECK (field.contains (pad));
+            CHECK (countOf (image, crossing, { field.getX(), pad.getY(), pad.getX() - field.getX(),
+                                               pad.getHeight() })
+                       + countOf (image, crossing,
+                                  { pad.getRight(), pad.getY(), field.getRight() - pad.getRight(),
+                                    pad.getHeight() })
+                   > 0);
+
+            const auto [tracePixels, aliens] = padIsClean (image, pad);
+            CHECK (tracePixels == 0);
+            CHECK (aliens == 0);
+        }
     }
 }
 

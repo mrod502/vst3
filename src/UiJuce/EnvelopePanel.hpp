@@ -67,6 +67,11 @@ public:
     /** y of the gate rule, placed on the axis. */
     [[nodiscard]] int gateRuleY () const;
 
+    /** The ink rects shielding the three words from the traces, panel-local, in slot order
+        (top-left, bottom-left, top-centre) — the same order as the panel's children. What `paint()` fills
+        is exactly this set; it is the read path for the pixel legs (M11 item 03 c1/c2). */
+    [[nodiscard]] const std::array<Rect, 3>& labelPads() const noexcept { return pads; }
+
     [[nodiscard]] int rebuildCount () const noexcept { return rebuilds; }
     [[nodiscard]] int paintCount () const noexcept { return paints; }
     [[nodiscard]] juce::String readoutWords () const;
@@ -74,6 +79,10 @@ public:
 private:
     /** Decimates the held history into the current rect and rebuilds the three ribbons. */
     void refresh();
+
+    /** Re-derives `pads` from the slots, the words' measured widths and the scale. Message thread: it
+        measures through `Theme::measureText`, which `paint()` must never call. */
+    void updatePads();
 
     EnvelopeAxis axis{};
     double gate = 0.0;
@@ -101,6 +110,7 @@ private:
                       TextSurface::inkField };
     Text readout { "envelopeReadout", "idle", TypeRole::figure, TextAlignment::right,
                    TextSurface::inkField };
+    std::array<Rect, 3> pads{};
     int processedChannels = 0;
     int rebuilds = 0;
     int paints = 0;

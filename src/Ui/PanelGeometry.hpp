@@ -4,6 +4,7 @@
 #include "Palette.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -29,6 +30,79 @@ inline constexpr double kInkPanelContentInsetMm = kGutterMm;
     const int inset = inkPanelInsetAt(k);
     return {panel.x + inset, panel.y + inset, std::max(0, panel.w - 2 * inset),
             std::max(0, panel.h - 2 * inset)};
+}
+
+/** The clearance a word inside an ink field keeps from the traces around it, in mm: half a gutter. The
+    gutter is the sheet's unit for separating two things; half of it keeps the pad hugging the word it
+    protects while a full one would occlude a third of a panel for words sitting in its corners. Re-pointing
+    the pad is this line and nothing else. */
+inline constexpr double kInkLabelPadMm = kGutterMm / 2.0;
+
+/** The pad margin in px at window scale k. */
+[[nodiscard]] inline int inkLabelPadAt(double k) noexcept
+{
+    return static_cast<int>(std::lround(kInkLabelPadMm * k));
+}
+
+/** Which row of the field a word hangs from. Every word in both panels is right-aligned inside its slot, so
+    the edge is the only placement degree of freedom the pad arithmetic needs. */
+enum class InkLabelEdge
+{
+    top,
+    bottom,
+};
+
+/** The exclusion rect of one word in an ink field: the word's own box — `measuredWidthPx` wide, right-
+    aligned inside `slot`, the slot's height — grown by `inkLabelPadAt(k)` on all four sides and clamped to
+    `field`, so a corner word's pad can never spill ink outside the field.
+
+    The width is the measured string, not the slot: the difference between a pad hugging a word and a band
+    eating the field (M11 item 03 §0 A, arm (c)). A zero or negative measured width — a word that says
+    nothing — returns the empty rect, and an over-long one is clamped to the slot's own width. */
+[[nodiscard]] inline Rect inkLabelPad(Rect slot, int measuredWidthPx, double k, InkLabelEdge edge,
+                                      Rect field) noexcept
+{
+    if (slot.w <= 0 || slot.h <= 0 || measuredWidthPx <= 0)
+        return {};
+
+    const int margin = inkLabelPadAt(k);
+    const int width = std::min(measuredWidthPx, slot.w);
+    const int x = slot.right() - width - margin;
+    const int y = edge == InkLabelEdge::top ? slot.y - margin : slot.bottom() - slot.h - margin;
+
+    const int left = std::max(x, field.x);
+    const int top = std::max(y, field.y);
+    const int right = std::min(x + width + 2 * margin, field.right());
+    const int bottom = std::min(y + slot.h + 2 * margin, field.bottom());
+
+    return { left, top, std::max(0, right - left), std::max(0, bottom - top) };
+}
+
+/** One panel's word slots and their measured widths, in the slot order both panels lay them: top-left,
+    bottom-left, top-centre (the readout). */
+struct InkLabelSlots
+{
+    Rect topLeft{};
+    Rect bottomLeft{};
+    Rect topCentre{};
+};
+
+struct InkLabelWidths
+{
+    int topLeft{};
+    int bottomLeft{};
+    int topCentre{};
+};
+
+/** The set the panels compute in `resized()` and paint between the traces and the words, and the set the
+    pixel legs read back — one call, so the drawn rects and the checked rects are the same arithmetic. */
+[[nodiscard]] inline std::array<Rect, 3> inkLabelBands(const InkLabelSlots& slots,
+                                                       const InkLabelWidths& widths, double k,
+                                                       Rect field) noexcept
+{
+    return { inkLabelPad(slots.topLeft, widths.topLeft, k, InkLabelEdge::top, field),
+             inkLabelPad(slots.bottomLeft, widths.bottomLeft, k, InkLabelEdge::bottom, field),
+             inkLabelPad(slots.topCentre, widths.topCentre, k, InkLabelEdge::top, field) };
 }
 
 /** The scrolling window both display panels show, in seconds. The ring above the seam is sized against

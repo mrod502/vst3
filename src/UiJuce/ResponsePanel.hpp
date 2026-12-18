@@ -50,6 +50,11 @@ public:
     /** y of the 0 dB rule, derived from the axis and the panel's own content rect. */
     [[nodiscard]] int unityRuleY () const;
 
+    /** The ink rects shielding the three words from the traces, panel-local, in slot order
+        (top-left, bottom-left, top-centre) — the same order as the panel's children. What `paint()` fills
+        is exactly this set; it is the read path for the pixel legs (M11 item 03 c1/c2). */
+    [[nodiscard]] const std::array<Rect, 3>& labelPads() const noexcept { return pads; }
+
     /** The leg counters: criterion 9's "no drain, no path rebuild, no repaint" is these three numbers. */
     [[nodiscard]] int rebuildCount () const noexcept { return rebuilds; }
     [[nodiscard]] int paintCount () const noexcept { return paints; }
@@ -59,6 +64,10 @@ private:
     /** Decimates the held history into the current rect and rebuilds both ribbons — the only place a path
         is built, called by the tick and by the layout pass. */
     void refresh();
+
+    /** Re-derives `pads` from the slots, the words' measured widths and the scale. Message thread: it
+        measures through `Theme::measureText`, which `paint()` must never call. */
+    void updatePads();
 
     CorrectionAxis axis{};
     double hopSeconds = 0.0;
@@ -80,6 +89,7 @@ private:
                        TextSurface::inkField };
     Text readout { "responseReadout", "idle", TypeRole::figure, TextAlignment::right,
                    TextSurface::inkField };
+    std::array<Rect, 3> pads{};
     int rebuilds = 0;
     int paints = 0;
 };

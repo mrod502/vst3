@@ -72,8 +72,10 @@ ctest --test-dir "$R" -R "OfflineRender|long:" --output-on-failure
 a real `setBusesLayout`, §5.20 the channel matrix, §5.21 the layout report, §5.22 the editor shell,
 §5.23 the two display panels and the publication behind them — a snapshot against the level stage's own
 getters on a transport that has stopped, the window the shell sized at prepare, the derived axes, the
-spread figure recorded rather than judged, `idle`, the counted half of a quiet tick, and the three
-components in the cells `03` left empty.
+spread figure recorded rather than judged, `idle`, the counted half of a quiet tick, the three
+components in the cells `03` left empty, and the words no trace crosses — the M11 `03` ink pads, fed
+bands that cross every word row, sampled for trace tint, emptiness and field containment; their
+per-pixel blend legality is `UiProbe`'s leg at the same figures.
 
 **§5.22 is where the sheet's words are decided**, in three of its legs. *C1 measures every word against the room
 the `paint()` gives it* — 75 rows at 595, 1190 and 2380 px: the six `ui::Text`, four bar labels and their values,

@@ -3,11 +3,27 @@
 #include "Theme.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace ui
 {
 namespace
 {
+[[nodiscard]] Rect rectOf (const juce::Rectangle<int>& rect) noexcept
+{
+    return { rect.getX(), rect.getY(), rect.getWidth(), rect.getHeight() };
+}
+
+/** The pad width of one word: its measured advance, rounded up — the same measurement `EnvelopePanel.cpp`
+    makes, and the pad must match the glyphs actually drawn. */
+[[nodiscard]] int padWidth (Theme& theme, const juce::String& words, float rampScale)
+{
+    if (words.isEmpty())
+        return 0;
+
+    return static_cast<int> (std::ceil (theme.measureText (words, TypeRole::figure, rampScale).extent.advancePx));
+}
+
 /** The current correction as one figure: one value when the channels agree, the pair when they do not,
     because a single number would hide the spread the panel exists to show. */
 [[nodiscard]] juce::String describeCorrection (float minimum, float maximum)
@@ -41,6 +57,7 @@ void ResponsePanel::setCorrectionRange (double rangeDb)
         rangeTop.setText (top, juce::dontSendNotification);
     if (rangeBottom.getText() != bottom)
         rangeBottom.setText (bottom, juce::dontSendNotification);
+    updatePads();
 
     /* Re-plot the held history against the new axis, so the rule and the two traces always describe the
        same scale — see the same note on the envelope panel's floor. */
@@ -57,6 +74,7 @@ void ResponsePanel::setCorrections (const float* minimum, const float* maximum, 
     {
         if (readout.getText() != "idle")
             readout.setText ("idle", juce::dontSendNotification);
+        updatePads();
         return;
     }
 
@@ -74,6 +92,7 @@ void ResponsePanel::setCorrections (const float* minimum, const float* maximum, 
     const auto newest = historyCount - 1;
     readout.setText (describeCorrection (minimumHistory[newest], maximumHistory[newest]),
                      juce::dontSendNotification);
+    updatePads();
     repaint();
 }
 
@@ -109,6 +128,27 @@ void ResponsePanel::refresh()
     ++rebuilds;
 }
 
+void ResponsePanel::updatePads()
+{
+    auto* theme = dynamic_cast<Theme*> (&getLookAndFeel());
+
+    if (theme == nullptr)
+    {
+        pads = {};
+        return;
+    }
+
+    const double k = kitScaleFor (*this);
+    const float rampScale = Theme::fontScaleFor (k);
+    const InkLabelSlots slots { rectOf (rangeTop.getBounds()), rectOf (rangeBottom.getBounds()),
+                                rectOf (readout.getBounds()) };
+    const InkLabelWidths widths { padWidth (*theme, rangeTop.getText(), rampScale),
+                                  padWidth (*theme, rangeBottom.getText(), rampScale),
+                                  padWidth (*theme, readout.getText(), rampScale) };
+
+    pads = inkLabelBands (slots, widths, k, rectOf (contentArea()));
+}
+
 int ResponsePanel::unityRuleY() const
 {
     const auto bounds = contentArea();
@@ -135,6 +175,7 @@ void ResponsePanel::resized()
     /* Decimation is a function of the column count, so a resize re-decimates from the history rather than
        stretching columns measured against the old width. The transport is not involved: this is the same
        data re-asked. */
+    updatePads();
     refresh();
 }
 
@@ -153,5 +194,14 @@ void ResponsePanel::paint (juce::Graphics& g)
 
     g.setColour (toColour (kFill));
     g.fillPath (maximumTrace);
+
+    /* The pads sit between the traces and the words: the field's own ink, so a trace stops behind a word
+       instead of crossing it. Children paint after this pass, so the word is always the pixel on top —
+       M11 item 03 §0 A arm (c), sized by `inkLabelBands` from the measured strings. */
+    g.setColour (toColour (kInk));
+
+    for (const Rect& pad : pads)
+        if (pad.w > 0)
+            g.fillRect (pad.x, pad.y, pad.w, pad.h);
 }
 }

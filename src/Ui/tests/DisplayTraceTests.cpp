@@ -256,3 +256,95 @@ TEST_CASE("ui: trace: the spread of one channel is two equal figures")
     CHECK(empty.minimum == 0.0f);
     CHECK(empty.maximum == 0.0f);
 }
+
+TEST_CASE("ui: pad: the margin is half a gutter and grows with the window, never zero in the range")
+{
+    CHECK(kInkLabelPadMm == kGutterMm / 2.0);
+    CHECK(inkLabelPadAt(2.0) == 5);
+    CHECK(inkLabelPadAt(4.0) == 10);
+    CHECK(inkLabelPadAt(kReferenceScale) == 9);
+    /* The resize floor is where a rounding-to-zero would bite first. */
+    CHECK(inkLabelPadAt(kOf(kMinimumWindowWidthPx)) > 0);
+}
+
+TEST_CASE("ui: pad: a top-row pad is the measured width plus the margin, hung from the slot's right edge")
+{
+    const Rect field {0, 0, 200, 100};
+    const Rect slot {10, 20, 50, 12};
+
+    /* k = 4 → margin 10. A right-aligned word hangs its ring off the slot's right edge: the pad's right
+       side is the slot's plus the margin, its left side is measured back from the advance — the slot's own
+       50 px are not the pad's width, which is what keeps the field open left of a short word. */
+    CHECK(inkLabelPad(slot, 30, 4.0, InkLabelEdge::top, field) == Rect {20, 10, 50, 32});
+
+    SECTION("a longer word widens the pad leftward, never the right edge")
+    {
+        const Rect longer = inkLabelPad(slot, 40, 4.0, InkLabelEdge::top, field);
+        CHECK(longer.right() == inkLabelPad(slot, 30, 4.0, InkLabelEdge::top, field).right());
+        CHECK(longer.w == 60);
+    }
+
+    SECTION("a word the slot cannot hold is clamped to the slot's own width")
+    {
+        CHECK(inkLabelPad(slot, 80, 2.0, InkLabelEdge::top, field) == Rect {5, 15, 60, 22});
+    }
+}
+
+TEST_CASE("ui: pad: a bottom-row pad hangs the same ring off the slot's bottom edge")
+{
+    const Rect field {0, 0, 200, 120};
+    const Rect slot {10, 80, 50, 12};
+
+    CHECK(inkLabelPad(slot, 30, 4.0, InkLabelEdge::bottom, field) == Rect {20, 70, 50, 32});
+}
+
+TEST_CASE("ui: pad: no pad leaves the field — every edge a corner word can reach is clamped")
+{
+    const Rect field {0, 0, 200, 100};
+
+    /* The mockup's corners: the top-left word sits at the field's own edge, so the ring is cut off flush
+       with the field on both axes rather than spilling ink outside it. */
+    const Rect corner {inkLabelPad({0, 0, 40, 12}, 40, 10.0, InkLabelEdge::top, field)};
+    CHECK(corner.x == 0);
+    CHECK(corner.y == 0);
+    CHECK(corner.right() <= field.right());
+    CHECK(corner.bottom() <= field.bottom());
+
+    const Rect floor = inkLabelPad({0, 88, 40, 12}, 40, 10.0, InkLabelEdge::bottom, field);
+    CHECK(floor.y == 63);
+    CHECK(floor.bottom() == field.bottom());
+
+    /* The top-centre readout's slot ends on the field's right edge; its ring cannot follow. */
+    const Rect centre = inkLabelPad({100, 20, 95, 12}, 60, 4.0, InkLabelEdge::top, field);
+    CHECK(centre.right() == field.right());
+}
+
+TEST_CASE("ui: pad: a word that says nothing reserves nothing")
+{
+    const Rect field {0, 0, 200, 100};
+    const Rect slot {10, 20, 50, 12};
+
+    CHECK(inkLabelPad(slot, 0, 4.0, InkLabelEdge::top, field) == Rect {});
+    CHECK(inkLabelPad(slot, -5, 4.0, InkLabelEdge::bottom, field) == Rect {});
+    CHECK(inkLabelPad({0, 0, 0, 12}, 30, 4.0, InkLabelEdge::top, field) == Rect {});
+    CHECK(inkLabelPad({0, 0, 50, 0}, 30, 4.0, InkLabelEdge::top, field) == Rect {});
+}
+
+TEST_CASE("ui: pad: the band is the three slots' pads in slot order")
+{
+    const Rect field {0, 0, 200, 120};
+    const InkLabelSlots slots {{10, 20, 50, 12}, {10, 80, 50, 12}, {100, 20, 90, 12}};
+    const InkLabelWidths widths {30, 30, 60};
+
+    const auto bands = inkLabelBands(slots, widths, 4.0, field);
+
+    CHECK(bands[0] == inkLabelPad(slots.topLeft, 30, 4.0, InkLabelEdge::top, field));
+    CHECK(bands[1] == inkLabelPad(slots.bottomLeft, 30, 4.0, InkLabelEdge::bottom, field));
+    CHECK(bands[2] == inkLabelPad(slots.topCentre, 60, 4.0, InkLabelEdge::top, field));
+
+    /* An unspoken slot drops out of the set as the empty rect, and the other two keep their places. */
+    const auto sparse = inkLabelBands(slots, InkLabelWidths {30, 0, 60}, 4.0, field);
+    CHECK(sparse[1] == Rect {});
+    CHECK(sparse[0] == bands[0]);
+    CHECK(sparse[2] == bands[2]);
+}

@@ -9,13 +9,13 @@ below names that history, not a live entry.
 | Id | What stands | Action owed | Reopen / trigger |
 |---|---|---|---|
 | D-006 licence leg | FFTW (GPLv2+) links into every non-Apple build | Choose the release route **before first distribution** | First distribution |
-| D-043 | Spike flattening is a switch; the look-ahead side ships dark | M7 `05` landed the backend (dark side = the `lookAheadHops` seam, not a pipeline); a later milestone builds the selector | container hand-over (`vstplug_VST3`, §5.31, `PrepareFootprint`); the selector milestone |
+| D-043 | Spike flattening is a switch; the look-ahead side ships dark | M7 `05` landed the backend (dark side = the `lookAheadHops` seam, not a pipeline); container hand-over discharged 2026-12-16 | the selector milestone (with `OfflineRender` §5.30/§5.31, spent there) |
 | D-020 | Normalisation ships per channel; no linked mode | The inter-channel gain-delta figure, then a listen | The figure or the user's listen |
 | D-050 | No vendored FFT backend; `02` stands as an option | None while macOS is the primary target | Windows / FFTW-less Linux coverage prioritised |
 | D-045 M8 leg | Symmetric mode-2 variant struck, parked in M8 | M8 decides | M8 takes it, or a per-channel IR is asked for |
 | D-042 | No intrinsics layer, no xsimd | None | A hop loop a compiler fails to vectorise; a backend swap; a wide main bus |
 | D-046 | Mode 2's convolver is custom on the `IFft` seam; no third-party convolver | None | Any third-party convolver proposal |
-| — | Six undisowned rows | See **Open obligations** | Various |
+| — | Nine open rows, three opened at M7 close-out | See **Open obligations** | Various |
 
 ## D-006 (licence leg) — FFTW exposure, blocking before first distribution
 
@@ -41,9 +41,13 @@ figures (`05` §10, FFTW): peak relief only where idle callbacks exist — shipp
 mean flat, top corner −9.5 % p99 / −4.0 % mean — while `hostBlock` ≥ `H` pays +1…+3 % (the staging pass has no
 idle home), and the JUCE fallback shape shows no default win at all. Byte-identical outputs, no `D-041` flip.
 
-**Pending:** the container hand-over `05` §11 lists (`vstplug_VST3` link, `OfflineRender` §5.31 unspent,
-`PrepareFootprint` restatement), then a future milestone exposing a `look-ahead` selector — with its own
-parameter, UI and decision entry. Until that entry exists, nothing may expose or enable look-ahead.
+**Pending:** a future milestone exposing a `look-ahead` selector — with its own parameter, UI and decision entry.
+Until that entry exists, nothing may expose or enable look-ahead. The container hand-over ran 2026-12-16
+(`vstplug_VST3` links; `OfflineRender` and the quick/long sets pass; `PrepareFootprint` restated — the staging
+ring is `2L−1` floats per processed channel, exactly the `05` §11 figures, confirmed by allocation size; the
+pre-`05` subtraction on that container was not run). `OfflineRender` §5.30/§5.31 carry unspent to the selector
+milestone — their guarantees are decided by the unit legs and by `OfflineRender`'s green pass, and a new section
+owes its own item and mutation proof.
 
 ## D-020 — Normalisation stays per-channel; linking sits behind a measurement
 
@@ -62,7 +66,9 @@ parameter. The entry that changes this one must name the delta it was decided ag
 Neither pocketfft nor PFFFT is adopted: macOS always resolves vDSP, and the engine fallback a carried backend
 could replace (git F-034) exists only on Windows and FFTW-less Linux. `02` left the running order as an
 **option inside M7** — it blocks nothing and is taken up only if Windows / FFTW-less Linux coverage becomes a
-priority. The submodule stays pinned at `2b80f5e8` so the option reopens at the cost of one session; on reopen,
+priority. The source stays pinned at `2b80f5e8` in the user's untracked store so the option reopens at the cost
+of one session — on a fresh clone the store is absent and `FftBackendBench` will not compile (Open obligations);
+on reopen,
 start from its §12 arms table and git F-044, revisit the decision, do not re-derive it. `02` closes as
 *deferred*, never as *done*.
 
@@ -102,5 +108,7 @@ Rows named as owed by landed entries, each with an answer path outside this repo
 | Reference-host confirmation of the per-channel cost curve; host-matrix row P5 (surround-bus naming); the wide-bus footprint row | F-043, D-021 B, D-022 C | Reference runs; the wide-bus legs only once a wider main bus is on the table — `kMaxMainBusChannels` stays 2 |
 | The `R = 0` latency representation | F-006 | A D-004 policy call between pre-filling `max(R, H−1)` and letting the drain assert tolerate a short first callback; `HopScheduler` cannot drive `R = 0` at `hostBlock < H` today |
 | Allocation-shim audit | F-019 | The repo's other six `operator new` shims checked against the `-O3` trap: an untouched `new`/`delete` pair is optimised away and the counter reads zero; control allocations must be sized at runtime |
-| The `vstplug_VST3` link, `OfflineRender` §5.31 (unspent — the file has no §5.30/§5.31 sections yet) and the `PrepareFootprint` restatement (staging-ring delta) | D-043 | Container run, as `04` handed over: the dev host carries no ALSA headers, so the shell/UI binaries and plugin targets are `*_NOT_BUILT` there; `05`'s `c3`/`D-041` verdicts themselves are decided on the dev host (`05` §10, both engine shapes) |
+| `OfflineRender` §5.30 and §5.31 — carried unspent; the M7 container hand-over around them (`vstplug_VST3` link, `OfflineRender` run, `PrepareFootprint` restatement, quick/long sets) discharged 2026-12-16 | D-043 | Spend both at the look-ahead selector milestone, where the same legs can exercise the non-zero seam; a new section owes its own item and mutation proof (`tools/AGENTS.md`) |
+| `trace ring: a racing writer cannot tear a record` fails on the screening container — in the full quick set (torn 2, ordering false) and 8/8 in isolation (ordering false) — and on the M7 `04` dev host in both trees | M7 close-out (2026-12-16), `M7-impl-plan/INDEX.md` §4/§11 | An investigation item against `container::TraceRing`, or against the leg's ascending-delivery premise. Pre-M7 code — no M7 commit touches `src/Container` — so a real defect surfaced, not an M7 regression; every quick count from those hosts names this row |
+| `FftBackendBench` cannot compile at HEAD: it includes `pocketfft_hdronly.h` from the untracked `${CMAKE_SOURCE_DIR}/pocketfft`, absent from a fresh clone — `make build` is red there | D-050 | A named storage route for the pinned revision (submodule entry or vendored copy with licence text) before `02` reopens; until then `02`'s "reopens at the cost of one session" holds only on hosts still holding the store |
 | The `JuceFft.cpp:31` power-of-two guard | F-008 | Convert it to `jassert` — it sits in a JUCE-including TU, so `NDEBUG` compiles it out at `Release` |
